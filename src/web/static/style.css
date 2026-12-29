@@ -575,14 +575,14 @@ summary.title{cursor:pointer;padding:12px 16px;display:flex;align-items:center;g
 .layer summary{cursor:pointer;list-style-position:inside;display:flex;align-items:center}.layer summary::before{content:'▸';width:14px;flex:none;color:var(--soft)}.layer[open] summary::before{content:'▾'}.layer summary label{flex:1}.layer>label{margin-left:34px}#map-layers .pad>label.row{margin-left:14px}
 /* ---- pictures of the game, items and slots ---- */
 .pic{width:28px;height:28px;object-fit:contain;flex:none}.pic.large{width:48px;height:48px}.with-pic{display:inline-flex;align-items:center;gap:9px}
-.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;height:min(46vh,430px);overflow:auto;align-content:start;padding:2px}
-.item{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:62px;background:var(--sunk);border:1px solid transparent;border-radius:4px;padding:7px 4px;cursor:pointer;color:inherit;font:inherit;font-size:12.5px;line-height:1.25;text-align:center;overflow-wrap:anywhere}
-.item:hover{border-color:var(--act)}.item[aria-selected=true]{background:var(--act-wash);border-color:var(--act)}.items .empty{grid-column:1/-1}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;height:min(46vh,430px);overflow:auto;align-content:start;grid-auto-rows:max-content;padding:2px}
+.item{display:flex;flex-direction:column;align-items:center;gap:5px;min-height:62px;background:var(--sunk);border:1px solid transparent;border-radius:4px;padding:7px 4px;cursor:pointer;color:inherit;font:inherit;font-size:12.5px;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.item>:only-child{margin:auto 0}.item:hover{border-color:var(--act)}.item[aria-selected=true]{background:var(--act-wash);border-color:var(--act)}.items .empty{grid-column:1/-1}
 .give-picked{display:flex;align-items:center;gap:8px;min-height:36px;flex-wrap:wrap}
 .slots{display:grid;grid-template-columns:repeat(auto-fill,64px);gap:5px}
 .slot{position:relative;width:64px;height:64px;background:var(--sunk);border:1px solid var(--line);border-radius:4px;padding:0;cursor:pointer;color:inherit;display:grid;place-items:center;overflow:hidden;font:inherit}
 .slot:hover{border-color:var(--act)}.slot.none{opacity:.55}.slot .word{font-size:10.5px;line-height:1.15;padding:3px 3px 15px;overflow:hidden;max-height:100%;overflow-wrap:anywhere}
-.slot .n{position:absolute;right:3px;bottom:2px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;background:var(--sunk);padding:0 3px;border-radius:2px}
+.slot .n{position:absolute;right:3px;bottom:2px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;text-shadow:0 0 2px var(--sunk),0 0 3px var(--sunk),0 0 4px var(--sunk),0 0 4px var(--sunk)}
 .cheat-row{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:11px 16px;border-top:1px solid var(--line)}.cheat-row>.grow{flex:1 1 220px;min-width:0}.cheat-row.plain>form{flex:1}
 .cheat-row .switch{width:20px;height:20px;accent-color:var(--act)}.block{display:block}.tag.power{border-color:var(--good);color:var(--good)}
 .power-row{display:flex;gap:12px;align-items:center}.power-row>.grow{min-width:0}.here{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;background:var(--sunk);padding:10px;border-radius:4px;margin:0}

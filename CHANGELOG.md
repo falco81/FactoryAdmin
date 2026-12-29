@@ -1,5 +1,10 @@
 # Changes
 
+## 1.6.2 (2026-12-29)
+
+* Longer names of items were cut off and ran into the next picture in the list for giving items
+* The number of items in a slot does not cover a corner of the picture any more
+
 ## 1.6.1 (2026-12-29)
 
 Build FactoryAdmin Live 0.3.1 with `mod/build.ps1` and upload it on the page **Updates**, then use **Measure the whole map**.
