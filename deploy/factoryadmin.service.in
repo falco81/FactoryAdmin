@@ -1,0 +1,35 @@
+[Unit]
+Description=FactoryAdmin web interface
+Documentation=file:///opt/FactoryAdmin/README.md
+Wants=mariadb.service
+After=network.target mariadb.service
+
+[Service]
+User=@USER@
+Group=@GROUP@
+SupplementaryGroups=systemd-journal
+UMask=0077
+Environment=HOME=@HOME@
+ExecStart=/opt/FactoryAdmin/bin/factoryadmin --config /etc/FactoryAdmin/config.json serve
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+# The game keeps its saves and SteamCMD its files in the home directory of their user.
+ProtectHome=read-only
+ReadWritePaths=@HOME@ @GAME_DIR@ -/var/backups -/srv -/mnt -/media
+InaccessiblePaths=-@HOME@/.ssh -/root
+StateDirectory=FactoryAdmin/backup FactoryAdmin/mods FactoryAdmin/firewall FactoryAdmin/game
+StateDirectoryMode=0700
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

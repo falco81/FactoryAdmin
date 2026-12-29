@@ -1,0 +1,22 @@
+[Unit]
+Description=Satisfactory dedicated server
+Wants=network-online.target
+After=network-online.target
+# The page Updates of FactoryAdmin installs the program. Until then there is nothing to start.
+ConditionPathExists=@GAME_DIR@/FactoryServer.sh
+
+[Service]
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@GAME_DIR@
+Environment=HOME=@HOME@
+ExecStart=@GAME_DIR@/FactoryServer.sh -unattended -Port=@GAME_PORT@ -ReliablePort=@RELIABLE_PORT@
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+[Unit]
+Description=Update of the Satisfactory server from Steam, branch %i
+Documentation=file:///opt/FactoryAdmin/README.md
+Wants=network-online.target
+After=network-online.target
+
+# Started by the web interface with the branch as the instance name. It runs as the user of the game
+# server and can write only to the directories of the game and of its user, and to the places of backups.
+[Service]
+Type=oneshot
+User=@USER@
+Group=@GROUP@
+SupplementaryGroups=systemd-journal
+Environment=HOME=@HOME@
+ExecStart=/opt/FactoryAdmin/bin/factoryadmin --config /etc/FactoryAdmin/config.json game-update %i
+TimeoutStartSec=4h
+StateDirectory=FactoryAdmin/game FactoryAdmin/backup FactoryAdmin/mods
+StateDirectoryMode=0700
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+# The parent of the game directory is needed for the copy of the previous version.
+ReadWritePaths=@HOME@ @GAME_DIR@ @GAME_PARENT@ -/var/backups -/srv -/mnt -/media
+InaccessiblePaths=-@HOME@/.ssh -/root
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

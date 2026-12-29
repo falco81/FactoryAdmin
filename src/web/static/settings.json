@@ -1,0 +1,458 @@
+{
+ "groups": {
+  "server": [
+   "Server",
+   "Server"
+  ],
+  "rules": [
+   "Rules of the game",
+   "Pravidla hry"
+  ],
+  "players": [
+   "Players",
+   "Hráči"
+  ],
+  "performance": [
+   "Network and performance",
+   "Síť a výkon"
+  ],
+  "other": [
+   "Other",
+   "Ostatní"
+  ]
+ },
+ "settings": [
+  {
+   "name": "FG.DSAutoPause",
+   "kind": "server",
+   "type": "bool",
+   "en": "Pause when nobody plays",
+   "cs": "Pozastavit, když nikdo nehraje",
+   "helpEn": "The factory stands still while no player is connected.",
+   "helpCs": "Továrna stojí, dokud není připojený žádný hráč.",
+   "def": "True",
+   "group": "server"
+  },
+  {
+   "name": "FG.DSAutoSaveOnDisconnect",
+   "kind": "server",
+   "type": "bool",
+   "en": "Save when a player leaves",
+   "cs": "Uložit, když hráč odejde",
+   "helpEn": "The game is saved after every disconnection.",
+   "helpCs": "Hra se uloží po každém odpojení hráče.",
+   "def": "True",
+   "group": "server"
+  },
+  {
+   "name": "FG.AutosaveInterval",
+   "kind": "server",
+   "type": "float",
+   "en": "Automatic save every (seconds)",
+   "cs": "Automaticky ukládat každých (sekund)",
+   "helpEn": "300 is every five minutes.",
+   "helpCs": "300 znamená každých pět minut.",
+   "min": 60,
+   "max": 86400,
+   "def": "300.0",
+   "group": "server"
+  },
+  {
+   "name": "FG.ServerRestartTimeSlot",
+   "kind": "server",
+   "type": "float",
+   "en": "Restart by the game (minutes after midnight, UTC)",
+   "cs": "Restart samotnou hrou (minuty po půlnoci, UTC)",
+   "helpEn": "1440 is midnight. The page Server rules can restart with a warning to players instead.",
+   "helpCs": "1440 je půlnoc. Restart s upozorněním hráčů nabízí stránka Pravidla serveru.",
+   "min": 0,
+   "max": 1440,
+   "def": "1440.0",
+   "group": "server"
+  },
+  {
+   "name": "FG.DisableSeasonalEvents",
+   "kind": "server",
+   "type": "bool",
+   "en": "No seasonal events",
+   "cs": "Bez sezónních událostí",
+   "helpEn": "Turns FICSMAS off.",
+   "helpCs": "Vypne vánoční FICSMAS.",
+   "def": "False",
+   "group": "server"
+  },
+  {
+   "name": "FG.NetworkQuality",
+   "kind": "server",
+   "type": "enum",
+   "en": "Network quality",
+   "cs": "Kvalita sítě",
+   "helpEn": "How much data players get. Higher values need a faster connection.",
+   "helpCs": "Kolik dat hráči dostávají. Vyšší hodnoty potřebují rychlejší připojení.",
+   "options": [
+    [
+     "0",
+     "Low",
+     "Nízká"
+    ],
+    [
+     "1",
+     "Medium",
+     "Střední"
+    ],
+    [
+     "2",
+     "High",
+     "Vysoká"
+    ],
+    [
+     "3",
+     "Ultra",
+     "Ultra"
+    ]
+   ],
+   "def": "3",
+   "group": "server"
+  },
+  {
+   "name": "FG.SendGameplayData",
+   "kind": "server",
+   "type": "bool",
+   "en": "Send gameplay data to Coffee Stain",
+   "cs": "Posílat herní data Coffee Stain",
+   "helpEn": "Anonymous statistics for the authors of the game.",
+   "helpCs": "Anonymní statistiky pro autory hry.",
+   "def": "False",
+   "group": "server"
+  },
+  {
+   "name": "FG.GameRules.NoPower",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "No power needed",
+   "cs": "Bez elektřiny",
+   "helpEn": "Machines work without power.",
+   "helpCs": "Stroje pracují bez elektřiny.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.DisableArachnidCreatures",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "No spiders",
+   "cs": "Bez pavouků",
+   "helpEn": "Spiders do not appear.",
+   "helpCs": "Pavouci se neobjevují.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.NoUnlockCost",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "Milestones for free",
+   "cs": "Milníky zdarma",
+   "helpEn": "Unlocking costs nothing.",
+   "helpCs": "Odemykání nic nestojí.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.GiveAllTiers",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "All tiers unlocked",
+   "cs": "Všechny tiery odemčené",
+   "helpEn": "Unlocks every tier at once. It cannot be taken back.",
+   "helpCs": "Odemkne najednou všechny tiery. Nejde to vzít zpět.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.UnlockAllResearchSchematics",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "All M.A.M. research",
+   "cs": "Všechen výzkum M.A.M.",
+   "helpEn": "Unlocks everything in the M.A.M. It cannot be taken back.",
+   "helpCs": "Odemkne vše v M.A.M. Nejde to vzít zpět.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.UnlockInstantAltRecipes",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "Alternate recipes at once",
+   "cs": "Alternativní recepty ihned",
+   "helpEn": "Hard drives are examined at once.",
+   "helpCs": "Pevné disky se prozkoumají ihned.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.UnlockAllResourceSinkSchematics",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "Whole AWESOME Shop",
+   "cs": "Celý AWESOME Shop",
+   "helpEn": "Unlocks everything in the AWESOME Shop. It cannot be taken back.",
+   "helpCs": "Odemkne vše v AWESOME Shopu. Nejde to vzít zpět.",
+   "def": "False",
+   "group": "rules"
+  },
+  {
+   "name": "FG.GameRules.SetGamePhase",
+   "kind": "advanced",
+   "type": "enum",
+   "en": "Phase of the project",
+   "cs": "Fáze projektu",
+   "helpEn": "Sets the phase of Project Assembly. It cannot be taken back.",
+   "helpCs": "Nastaví fázi Project Assembly. Nejde to vzít zpět.",
+   "options": [
+    [
+     "0",
+     "0",
+     "0"
+    ],
+    [
+     "1",
+     "1",
+     "1"
+    ],
+    [
+     "2",
+     "2",
+     "2"
+    ],
+    [
+     "3",
+     "3",
+     "3"
+    ],
+    [
+     "4",
+     "4",
+     "4"
+    ],
+    [
+     "5",
+     "5",
+     "5"
+    ]
+   ],
+   "def": "0",
+   "group": "rules"
+  },
+  {
+   "name": "FG.PlayerRules.NoBuildCost",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "Building for free",
+   "cs": "Stavění zdarma",
+   "helpEn": "Buildings cost no items.",
+   "helpCs": "Stavby nestojí žádné předměty.",
+   "def": "False",
+   "group": "players"
+  },
+  {
+   "name": "FG.PlayerRules.GodMode",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "Players cannot be hurt",
+   "cs": "Hráči jsou nezranitelní",
+   "helpEn": "",
+   "helpCs": "",
+   "def": "False",
+   "group": "players"
+  },
+  {
+   "name": "FG.PlayerRules.FlightMode",
+   "kind": "advanced",
+   "type": "bool",
+   "en": "Flying",
+   "cs": "Létání",
+   "helpEn": "Players can fly without equipment.",
+   "helpCs": "Hráči můžou létat bez vybavení.",
+   "def": "False",
+   "group": "players"
+  },
+  {
+   "name": "Game.MaxPlayers",
+   "kind": "ini",
+   "type": "int",
+   "en": "Places for players",
+   "cs": "Míst pro hráče",
+   "helpEn": "The game is made for 4 players. More need a stronger server.",
+   "helpCs": "Hra je stavěná na 4 hráče. Víc jich potřebuje silnější server.",
+   "file": "Game.ini",
+   "section": "/Script/Engine.GameSession",
+   "key": "MaxPlayers",
+   "min": 1,
+   "max": 127,
+   "group": "performance",
+   "def": "4"
+  },
+  {
+   "name": "Engine.NetServerMaxTickRate",
+   "kind": "ini",
+   "type": "int",
+   "en": "Computing steps per second",
+   "cs": "Výpočetních kroků za sekundu",
+   "helpEn": "30 is usual. A lower number relieves the processor.",
+   "helpCs": "Obvyklých je 30. Nižší číslo uleví procesoru.",
+   "file": "Engine.ini",
+   "section": "/Script/OnlineSubsystemUtils.IpNetDriver",
+   "key": "NetServerMaxTickRate",
+   "min": 10,
+   "max": 120,
+   "group": "performance",
+   "def": "30"
+  },
+  {
+   "name": "Engine.MaxClientRate",
+   "kind": "ini",
+   "type": "int",
+   "en": "Data for one player (bytes per second)",
+   "cs": "Data pro jednoho hráče (bajtů za sekundu)",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Engine.ini",
+   "section": "/Script/OnlineSubsystemUtils.IpNetDriver",
+   "key": "MaxClientRate",
+   "min": 10000,
+   "max": 100000000,
+   "group": "performance",
+   "def": "104857"
+  },
+  {
+   "name": "Engine.MaxInternetClientRate",
+   "kind": "ini",
+   "type": "int",
+   "en": "Data for one player over the internet",
+   "cs": "Data pro jednoho hráče přes internet",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Engine.ini",
+   "section": "/Script/OnlineSubsystemUtils.IpNetDriver",
+   "key": "MaxInternetClientRate",
+   "min": 10000,
+   "max": 100000000,
+   "group": "performance",
+   "def": "104857"
+  },
+  {
+   "name": "Engine.ConnectionTimeout",
+   "kind": "ini",
+   "type": "float",
+   "en": "Give up a silent connection after (seconds)",
+   "cs": "Vzdát mlčící spojení po (sekundách)",
+   "helpEn": "Helps players with large factories who get disconnected while loading.",
+   "helpCs": "Pomáhá hráčům s velkou továrnou, které hra odpojuje při načítání.",
+   "file": "Engine.ini",
+   "section": "/Script/OnlineSubsystemUtils.IpNetDriver",
+   "key": "ConnectionTimeout",
+   "min": 10,
+   "max": 900,
+   "group": "performance",
+   "def": "30"
+  },
+  {
+   "name": "Engine.InitialConnectTimeout",
+   "kind": "ini",
+   "type": "float",
+   "en": "Give up a new connection after (seconds)",
+   "cs": "Vzdát nové spojení po (sekundách)",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Engine.ini",
+   "section": "/Script/OnlineSubsystemUtils.IpNetDriver",
+   "key": "InitialConnectTimeout",
+   "min": 10,
+   "max": 900,
+   "group": "performance",
+   "def": "30"
+  },
+  {
+   "name": "Game.TotalNetBandwidth",
+   "kind": "ini",
+   "type": "int",
+   "en": "Data for all players together",
+   "cs": "Data pro všechny hráče dohromady",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Game.ini",
+   "section": "/Script/Engine.GameNetworkManager",
+   "key": "TotalNetBandwidth",
+   "min": 32000,
+   "max": 1000000000,
+   "group": "performance",
+   "def": "104857600"
+  },
+  {
+   "name": "Game.MaxDynamicBandwidth",
+   "kind": "ini",
+   "type": "int",
+   "en": "Most data for one player",
+   "cs": "Nejvíc dat pro jednoho hráče",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Game.ini",
+   "section": "/Script/Engine.GameNetworkManager",
+   "key": "MaxDynamicBandwidth",
+   "min": 10000,
+   "max": 100000000,
+   "group": "performance",
+   "def": "104857"
+  },
+  {
+   "name": "Game.MinDynamicBandwidth",
+   "kind": "ini",
+   "type": "int",
+   "en": "Least data for one player",
+   "cs": "Nejméně dat pro jednoho hráče",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Game.ini",
+   "section": "/Script/Engine.GameNetworkManager",
+   "key": "MinDynamicBandwidth",
+   "min": 1000,
+   "max": 100000000,
+   "group": "performance",
+   "def": "10485"
+  },
+  {
+   "name": "Engine.Autosaves",
+   "kind": "ini",
+   "type": "int",
+   "en": "Number of rotating automatic saves",
+   "cs": "Počet střídajících se automatických uložení",
+   "helpEn": "",
+   "helpCs": "",
+   "file": "Engine.ini",
+   "section": "/Script/FactoryGame.FGSaveSession",
+   "key": "mNumRotatingAutosaves",
+   "min": 1,
+   "max": 500,
+   "group": "server",
+   "def": "3"
+  },
+  {
+   "name": "Engine.MaxObjects",
+   "kind": "ini",
+   "type": "int",
+   "en": "Most objects in the world",
+   "cs": "Nejvíc objektů ve světě",
+   "helpEn": "Number of objects the engine can hold. Very large factories need more than the usual 2162688.",
+   "helpCs": "Kolik objektů engine unese. Obrovské továrny potřebují víc než obvyklých 2162688.",
+   "file": "Engine.ini",
+   "section": "/Script/Engine.GarbageCollectionSettings",
+   "key": "gc.MaxObjectsInGame",
+   "min": 2162688,
+   "max": 50000000,
+   "group": "performance",
+   "def": "2162688"
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+[Unit]
+Description=Blocked players of FactoryAdmin in the firewall
+Documentation=file:///opt/FactoryAdmin/README.md
+After=nftables.service netfilter-persistent.service network-pre.target
+PartOf=nftables.service
+
+# Loads the list of blocked addresses into a table of its own, "inet factoryadmin", which applies only
+# to the ports of the game. All other rules of the firewall stay as they are. Remove the table with
+# "nft delete table inet factoryadmin".
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/FactoryAdmin/bin/factoryadmin firewall
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

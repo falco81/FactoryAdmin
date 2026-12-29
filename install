@@ -1,0 +1,600 @@
+#!/bin/bash
+# FactoryAdmin installer. Run "./install --help" for the options.
+set -Eeuo pipefail
+umask 022
+
+here=$(dirname "$(readlink -f "$0")")
+app=/opt/FactoryAdmin
+etc=/etc/FactoryAdmin
+state=$etc/install.conf
+config=$etc/config.json
+unit=/etc/systemd/system/factoryadmin.service
+update_unit=/etc/systemd/system/factoryadmin-update@.service
+game_unit=/etc/systemd/system/factoryadmin-game-update@.service
+firewall_unit=/etc/systemd/system/factoryadmin-firewall.service
+rules=/etc/polkit-1/rules.d/50-FactoryAdmin.rules
+site=/etc/nginx/conf.d/FactoryAdmin.conf
+data=/var/lib/FactoryAdmin
+backup=$data/before-upgrade
+backups=/var/backups/FactoryAdmin
+version=$(<"$here/VERSION")
+
+usage() {
+    cat <<EOF
+FactoryAdmin $version installer
+
+Usage: ./install [OPTION]
+
+  (no option)   Install FactoryAdmin. Asks for the settings, installs every missing
+                package and sets up nginx, MariaDB, a self-signed certificate, the
+                ports in the firewall (only when you agree) and the service. On a server
+                without Satisfactory it prepares its user, directory, SteamCMD and service
+                too, and the page Updates then installs the game with one click.
+  --upgrade     Upgrade an existing installation offline, without asking anything.
+                Settings, database, certificate and administrators are kept.
+                If anything fails, the previous version is restored.
+  --help        Show this help.
+  --version     Show the version.
+
+Installed files:
+  $app             program and web files
+  $etc             configuration, certificate and key (tls/)
+  $site
+  $unit
+  $update_unit
+  $game_unit
+  $firewall_unit
+  $data
+  $backups  a place for backups on this server
+
+The signature of the release is checked by updates from the web interface only, never by
+this script. It therefore also works when the release key has been replaced.
+
+Replace the certificate:
+  copy yours to $etc/tls/server.crt and server.key,
+  then run: systemctl reload nginx
+
+Create an administrator or reset a password:
+  $app/bin/factoryadmin set-password NAME
+  (type the password and press Enter)
+
+Show what is in a backup, with --yes restore it:
+  $app/bin/factoryadmin restore FILE [--yes] [--only app|game]
+EOF
+}
+
+say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
+info() { printf '  %s\n' "$*"; }
+warn() { printf '\033[33m  Warning: %s\033[0m\n' "$*" >&2; }
+die()  { printf '\033[31mError: %s\033[0m\n' "$*" >&2; exit 1; }
+trap 'die "the installation stopped at line $LINENO ($BASH_COMMAND)"' ERR
+
+ask() { # ask VARIABLE "question" "default" "regular expression" "hint"
+    local answer
+    while :; do
+        read -r -p "  $2${3:+ [$3]}: " answer || die "no answer was given"
+        answer=${answer:-$3}
+        if [[ $answer =~ $4 ]]; then printf -v "$1" '%s' "$answer"; return; fi
+        info "$5"
+    done
+}
+
+confirm() { # confirm "question" default(y/n)
+    local answer hint='[y/N]'
+    [ "$2" = y ] && hint='[Y/n]'
+    read -r -p "  $1 $hint: " answer || die "no answer was given"
+    [[ ${answer:-$2} =~ ^[Yy] ]]
+}
+
+ask_password() {
+    local again
+    while :; do
+        read -r -s -p "  Password (at least 10 characters): " admin_password || die "no answer was given"; echo
+        if [ ${#admin_password} -lt 10 ]; then info "The password is too short."; continue; fi
+        read -r -s -p "  Repeat the password: " again; echo
+        [ "$admin_password" = "$again" ] && return
+        info "The passwords differ."
+    done
+}
+
+check_system() {
+    [ "$(id -u)" = 0 ] || die "run this script as root"
+    [ "$(uname -m)" = x86_64 ] || die "only x86_64 systems are supported"
+    command -v systemctl >/dev/null || die "systemd is required"
+    ( cd "$here" && sha256sum --quiet -c SHA256SUMS ) || die "the package is damaged, download it again"
+    "$here/bin/factoryadmin" version >/dev/null || die "the program does not run on this processor"
+    local id='' version_id=''
+    id=$(. /etc/os-release; echo "$ID"); version_id=$(. /etc/os-release; echo "${VERSION_ID:-}")
+    command -v apt-get >/dev/null || die "apt is required, use Debian 12 or 13"
+    if ! [[ $id = debian && $version_id =~ ^1[2-9]$ ]]; then
+        warn "made for Debian 12 and 13, this system is $id $version_id"
+    fi
+}
+
+apt_install() {
+    DEBIAN_FRONTEND=noninteractive apt-get -q -y -o Dpkg::Options::=--force-confold --no-install-recommends install "$@"
+}
+
+install_tools() { # what this script and the program need, a minimal system lacks some of it
+    local need missing=()
+    for need in ss:iproute2 tar:tar gzip:gzip curl:curl openssl:openssl awk:mawk find:findutils runuser:util-linux \
+        useradd:passwd ps:procps hostname:hostname nft:nftables update-ca-certificates:ca-certificates; do
+        command -v "${need%:*}" >/dev/null || missing+=("${need#*:}")
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
+    say "Installing missing tools"
+    info "${missing[*]}"
+    apt-get -q update
+    # The package nftables brings a service with rules of its own, which stays switched off.
+    apt_install "${missing[@]}" || die "these packages could not be installed: ${missing[*]}. The server needs access to its package repositories"
+}
+
+port_of() { # port_of NAME DEFAULT, from the command line of the game service
+    local v
+    v=$(systemctl show -p ExecStart --value "$service" 2>/dev/null | grep -oiE -- "[-?]$1=[0-9]+" | head -n1 | sed 's/.*=//' || true)
+    echo "${v:-$2}"
+}
+
+check_game() {
+    if [ "$fresh" = 1 ]; then # nothing is there yet, see prepare_game
+        user=${user:-steam} group=$user
+        ! id "$user" >/dev/null 2>&1 || group=$(id -gn "$user")
+        home=$(getent passwd "$user" | cut -d: -f6 || true); home=${home:-/home/$user}
+        game_port=${game_port:-7777} reliable_port=${reliable_port:-8888}
+    else
+        [ -f "$game_dir/FactoryServer.sh" ] || die "$game_dir/FactoryServer.sh was not found"
+        systemctl cat "$service" >/dev/null 2>&1 || die "the service $service does not exist"
+        user=$(systemctl show -p User --value "$service")
+        [ -n "$user" ] && [ "$user" != root ] || die "$service must run as an ordinary user, not as root"
+        group=$(id -gn "$user")
+        home=$(getent passwd "$user" | cut -d: -f6)
+        game_port=$(port_of Port 7777) reliable_port=$(port_of ReliablePort 8888)
+    fi
+    [[ $home =~ ^/[A-Za-z0-9._/-]+$ && $home != / ]] || die "the home directory of $user ($home) cannot be used"
+    saved_dir=$home/.config/Epic/FactoryGame/Saved
+}
+
+find_steamcmd() {
+    local p
+    for p in /usr/games/steamcmd "$home/steamcmd/steamcmd.sh" "$(command -v steamcmd || true)"; do
+        [ ! -x "$p" ] || { steamcmd=$p; return 0; }
+    done
+    steamcmd=''
+    return 1
+}
+
+setup_steamcmd() { # from Valve, it keeps itself up to date
+    ! find_steamcmd || return 0
+    say "Installing SteamCMD"
+    apt_install lib32gcc-s1
+    install -d -m 0755 -o "$user" -g "$group" "$home/steamcmd"
+    if curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | runuser -u "$user" -- tar -xz -C "$home/steamcmd"; then
+        steamcmd=$home/steamcmd/steamcmd.sh
+    else
+        steamcmd=$home/steamcmd/steamcmd.sh
+        warn "SteamCMD could not be downloaded. Updates of the game will not work until it is in $steamcmd"
+    fi
+}
+
+find_game() { # sets fresh=1 when Satisfactory still has to be installed
+    fresh=0
+    [ ! -e "$game_dir/FactoryServer.sh" ] || return 0
+    # An earlier run has prepared it, perhaps without coming to its end.
+    if [ "${prepared:-0}" = 1 ]; then fresh=1; return; fi
+    if systemctl cat "$service" >/dev/null 2>&1; then
+        die "the service $service exists, but there is no Satisfactory server in $game_dir. Enter the right directory"
+    fi
+    if [ -e "$game_dir" ] && [ -n "$(ls -A "$game_dir" 2>/dev/null || echo x)" ]; then
+        die "there is no Satisfactory server in $game_dir, but the directory is not empty. Enter another one"
+    fi
+    [[ ! $game_dir =~ ^/(root|tmp|run|proc|sys|dev|etc|boot)(/|$) ]] || die "the game server cannot be in $game_dir, use a directory such as /home/steam/satisfactory"
+    info "Satisfactory was not found in $game_dir."
+    confirm "Prepare this server for it? You then install it with one click on the page Updates" y ||
+        die "FactoryAdmin needs a Satisfactory server"
+    fresh=1
+}
+
+prepare_game() {
+    [ "$fresh" = 1 ] || return 0
+    local http2_listen='' http2_on='' # not used here, but fill knows them
+    say "Preparing the Satisfactory server"
+    id "$user" >/dev/null 2>&1 || useradd -m -d "$home" -s /bin/bash "$user"
+    group=$(id -gn "$user")
+    install -d -m 0755 "$(dirname "$game_dir")"
+    install -d -m 0755 -o "$user" -g "$group" "$game_dir"
+    if [ ! -s "/etc/systemd/system/$service" ]; then
+        fill satisfactory.service.in > "/etc/systemd/system/$service"
+        chmod 0644 "/etc/systemd/system/$service"
+    fi
+    systemctl daemon-reload
+    systemctl enable "$service"
+    prepared=1
+}
+
+install_packages() {
+    say "Installing nginx and MariaDB"
+    apt-get -q update
+    apt_install nginx mariadb-server polkitd openssl
+}
+
+install_samba() { # only for backups to a Windows share, everything else works without it
+    command -v smbclient >/dev/null || apt_install smbclient >/dev/null 2>&1 ||
+        warn "smbclient could not be installed, backups to a Windows share will not work. Try: apt install smbclient"
+}
+
+setup_database() {
+    say "Preparing the database"
+    systemctl enable --now mariadb
+    local client=mariadb socket
+    command -v mariadb >/dev/null || client=mysql
+    socket=$("$client" -NBe 'SELECT @@socket') || die "root cannot open the local MariaDB server. If root has a password, put it into /root/.my.cnf and run the installer again"
+    db_password=$(openssl rand -hex 24)
+    "$client" <<EOF
+CREATE DATABASE IF NOT EXISTS factoryadmin CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'factoryadmin'@'localhost' IDENTIFIED BY '$db_password';
+ALTER USER 'factoryadmin'@'localhost' IDENTIFIED BY '$db_password';
+GRANT ALL PRIVILEGES ON factoryadmin.* TO 'factoryadmin'@'localhost';
+FLUSH PRIVILEGES;
+EOF
+    db_socket=$socket
+}
+
+write_config() {
+    install -d -m 0755 "$etc"
+    install -m 0640 -o root -g "$group" /dev/null "$config"
+    cat > "$config" <<EOF
+{
+  "listen": "127.0.0.1:$web_port",
+  "game_address": "127.0.0.1:$game_port",
+  "reliable_port": $reliable_port,
+  "game_dir": "$game_dir",
+  "saved_dir": "$saved_dir",
+  "steamcmd": "$steamcmd",
+  "game_service": "$service",
+  "web_dir": "$app/web",
+  "database": {
+    "address": "$db_socket",
+    "name": "factoryadmin",
+    "user": "factoryadmin",
+    "password": "$db_password"
+  }
+}
+EOF
+    {
+        echo "# Written by the FactoryAdmin installer, used by --upgrade."
+        printf '%s=%q\n' host "$host" game_dir "$game_dir" user "$user" service "$service" web_port "$web_port" prepared "${prepared:-0}"
+    } > "$state"
+}
+
+setup_certificate() {
+    install -d -m 0750 "$etc/tls"
+    [ -s "$etc/tls/server.crt" ] && [ -s "$etc/tls/server.key" ] && return
+    say "Creating a self-signed certificate for $host"
+    ( umask 077; openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 825 \
+        -keyout "$etc/tls/server.key" -out "$etc/tls/server.crt" \
+        -subj "/CN=$host" -addext "subjectAltName=DNS:$host" 2>/dev/null )
+    chmod 0644 "$etc/tls/server.crt"
+}
+
+# Write a generated file, but keep one that the administrator has edited.
+put() { # put TARGET < contents
+    local new sum
+    sum=$etc/.generated-$(basename "$1")
+    new=$(mktemp)
+    cat > "$new"
+    if [ -f "$1" ] && [ -f "$sum" ] && ! sha256sum --status -c "$sum" 2>/dev/null && ! cmp -s "$new" "$1"; then
+        install -m 0644 "$new" "$1.new"
+        warn "$1 was changed by hand and is kept. The current version is in $1.new"
+    else
+        install -m 0644 "$new" "$1"
+        sha256sum "$1" > "$sum"
+    fi
+    rm -f "$new"
+}
+
+fill() { # fill TEMPLATE
+    sed -e "s|@USER@|$user|g; s|@GROUP@|$group|g; s|@HOME@|$home|g; s|@GAME_DIR@|$game_dir|g; s|@GAME_PARENT@|$(dirname "$game_dir")|g; s|@SERVICE@|$service|g" \
+        -e "s|@GAME_PORT@|$game_port|g; s|@RELIABLE_PORT@|$reliable_port|g" \
+        -e "s|@HOSTNAME@|$host|g; s|@PORT@|$web_port|g; s|@CERT@|$etc/tls/server.crt|g; s|@KEY@|$etc/tls/server.key|g" \
+        -e "s|@HTTP2_LISTEN@|$http2_listen|g; s|@HTTP2_ON@|$http2_on|g" "$here/deploy/$1"
+}
+
+setup_system_files() {
+    say "Writing the service and web server configuration"
+    local nginx_version
+    nginx_version=$(nginx -v 2>&1 | sed 's/.*nginx\///; s/ .*//')
+    if [ "$(printf '%s\n1.25.1\n' "$nginx_version" | sort -V | head -n1)" = 1.25.1 ]; then
+        http2_listen='' http2_on='    http2 on;\n'
+    else
+        http2_listen=' http2' http2_on=''
+    fi
+    install -d -m 0755 "$data"
+    [ -d /var/backups ] || install -d -m 0755 /var/backups
+    [ -d "$backups" ] || install -d -m 0700 -o "$user" -g "$group" "$backups"
+    fill factoryadmin.service.in | put "$unit"
+    fill factoryadmin-update.service.in | put "$update_unit"
+    fill factoryadmin-game-update.service.in | put "$game_unit"
+    fill factoryadmin-firewall.service.in | put "$firewall_unit"
+    fill polkit.rules.in | put "$rules"
+    if [ -e /proc/net/if_inet6 ]; then
+        fill nginx.conf.in | put "$site"
+    else # nginx does not start with IPv6 addresses on a system without IPv6
+        fill nginx.conf.in | sed '/listen \[::\]/d' | put "$site"
+        [ ! -f /etc/nginx/sites-available/default ] || sed -i 's/^\([[:space:]]*\)listen  *\[::\]/\1# &/' /etc/nginx/sites-available/default
+    fi
+    nginx -t || die "nginx refuses its configuration, see the message above"
+    systemctl daemon-reload
+}
+
+copy_program() {
+    say "Copying the program"
+    rm -rf "$app.new"
+    install -d "$app.new"
+    cp -r "$here"/{bin,web,VERSION,README.md,CHANGELOG.md,LICENSE.md,THIRD-PARTY.md} "$app.new/"
+    chown -R root:root "$app.new"
+    rm -rf "$app.old"
+    [ ! -d "$app" ] || mv "$app" "$app.old"
+    mv "$app.new" "$app"
+}
+
+rule() { # rule PROTOCOL PORT NETWORK, prints one rule without the -A
+    echo "INPUT ${3:+-s $3 }-p $1 -m state --state NEW -m $1 --dport $2 -j ACCEPT"
+}
+
+choose_firewall() { # sets firewall to iptables, ufw or none
+    firewall=none
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then firewall=ufw; return; fi
+    if [ -f /etc/iptables/rules.v4 ]; then firewall=iptables; return; fi
+    if systemctl is-active --quiet nftables; then warn "this server uses its own nftables rules, open the ports there yourself"
+    else info "No firewall was found, so there is nothing to open."; fi
+}
+
+# Adds rules in front of the final REJECT or DROP, to the file and to the running firewall. Nothing
+# that is there already is changed or moved, and rules which are there are not added again.
+add_rules() { # add_rules FILE PROGRAM NAME RULE...
+    local file=$1 program=$2 name=$3 r new at text=''
+    shift 3
+    [ -f "$file" ] && [ $# -gt 0 ] || return 0
+    for r in "$@"; do grep -qxF -- "-A $r" "$file" || text+="-A $r"$'\n'; done
+    if [ -z "$text" ]; then info "$file already has the rules for $name"; return 0; fi
+    cp -p "$file" "$file.before-FactoryAdmin"
+    new=$(mktemp)
+    TEXT="#$name"$'\n'"$text" awk '
+        { line[NR] = $0 }
+        /^\*/ { table = $0 }
+        table == "*filter" && /^-A INPUT -j (REJECT|DROP)/ && !at { at = NR }
+        table == "*filter" && /^COMMIT/ && !end { end = NR }
+        END { if (!at) at = end; for (i = 1; i <= NR; i++) { if (i == at) print ENVIRON["TEXT"]; print line[i] } }' "$file" > "$new"
+    if ! "$program-restore" --test "$new"; then
+        warn "$file was not changed, because the new rules did not pass the test"
+        rm -f "$new"; return 0
+    fi
+    cat "$new" > "$file"
+    rm -f "$new"
+    for r in "$@"; do
+        # shellcheck disable=SC2086
+        "$program" -C $r 2>/dev/null && continue
+        at=$("$program" -S INPUT | grep '^-A' | grep -nE '^-A INPUT -j (REJECT|DROP)' | head -n1 | cut -d: -f1 || true)
+        # shellcheck disable=SC2086
+        if [ -n "$at" ]; then "$program" -I INPUT "$at" ${r#INPUT }; else "$program" -A $r; fi || warn "a rule for $name could not be added to the running firewall, it applies after a restart"
+    done
+    info "Added the rules for $name to $file, the previous file is $file.before-FactoryAdmin"
+}
+
+setup_firewall() {
+    [ "$firewall" != none ] && [ "$open_web$open_game" != 00 ] || return 0
+    say "Opening the firewall"
+    local net port v4=() v6=() four=() six=()
+    if [ "$firewall" = ufw ]; then
+        if [ "$open_web" = 1 ]; then for port in 80 443; do
+            if [ -z "$networks" ]; then ufw allow "$port/tcp"; else for net in $networks; do ufw allow from "$net" to any port "$port" proto tcp; done; fi
+        done; fi
+        [ "$open_game" = 0 ] || { ufw allow "$game_port/tcp"; ufw allow "$game_port/udp"; ufw allow "$reliable_port/tcp"; }
+        return
+    fi
+    for net in $networks; do [[ $net == *:* ]] && v6+=("$net") || v4+=("$net"); done
+    [ -n "$networks" ] || { v4=(''); v6=(''); }
+    if [ "$open_web" = 1 ]; then
+        for port in 80 443; do
+            for net in "${v4[@]}"; do four+=("$(rule tcp "$port" "$net")"); done
+            for net in ${v6[@]+"${v6[@]}"}; do six+=("$(rule tcp "$port" "$net")"); done
+        done
+        add_rules /etc/iptables/rules.v4 iptables FactoryAdmin ${four[@]+"${four[@]}"}
+        add_rules /etc/iptables/rules.v6 ip6tables FactoryAdmin ${six[@]+"${six[@]}"}
+    fi
+    [ "$open_game" = 0 ] || for net in v4:iptables v6:ip6tables; do
+        add_rules "/etc/iptables/rules.${net%:*}" "${net#*:}" Satisfactory "$(rule tcp "$game_port" '')" "$(rule udp "$game_port" '')" "$(rule tcp "$reliable_port" '')"
+    done
+}
+
+healthy() {
+    local i
+    for i in $(seq 1 40); do
+        # 401 means: running, database open, nobody signed in.
+        [ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' -m 3 "http://127.0.0.1:$web_port/api/me" || true)" = 401 ] && return 0
+        sleep 1
+    done
+    return 1
+}
+
+start_services() {
+    say "Starting"
+    systemctl enable factoryadmin factoryadmin-firewall nginx >/dev/null 2>&1
+    systemctl restart factoryadmin-firewall || warn "the list of blocked players could not be loaded, see: journalctl -u factoryadmin-firewall"
+    systemctl restart factoryadmin
+    if ! healthy; then
+        journalctl -u factoryadmin -n 20 --no-pager || true
+        return 1
+    fi
+    systemctl is-active --quiet nginx && systemctl reload nginx || systemctl restart nginx
+}
+
+load_state() {
+    [ -f "$state" ] && [ -f "$config" ] || die "FactoryAdmin is not installed yet, run ./install without options"
+    # shellcheck disable=SC1090
+    . "$state"
+}
+
+db_value() { # db_value KEY, from the database section of the configuration
+    sed -n '/"database"/,$ s/^ *"'"$1"'" *: *"\(.*\)",\{0,1\} *$/\1/p' "$config" | head -n1
+}
+
+db_run() { # db_run PROGRAM ARGUMENTS, as the database user of FactoryAdmin
+    local program=$1 address where
+    shift
+    command -v "$program" >/dev/null || program=${program/mariadb-dump/mysqldump}
+    command -v "$program" >/dev/null || program=${program/mariadb/mysql}
+    address=$(db_value address)
+    if [[ $address == /* ]]; then where=(--socket="$address"); else where=(--protocol=tcp --host="${address%:*}" --port="${address##*:}"); fi
+    MYSQL_PWD=$(db_value password) "$program" --no-defaults "${where[@]}" --user="$(db_value user)" "$@"
+}
+
+save_previous() {
+    say "Keeping the previous version for the case of a failure"
+    [ ! -d "$app" ] || rm -rf "$app.old"
+    rm -rf "$backup"
+    install -d -m 0755 "$data"
+    install -d -m 0700 "$backup"
+    ( umask 077; db_run mariadb-dump --single-transaction --no-tablespaces "$(db_value name)" > "$backup/database.sql" ) ||
+        die "the database could not be backed up, nothing was changed"
+    local file files=()
+    for file in "$unit" "$update_unit" "$game_unit" "$firewall_unit" "$rules" "$site" "$etc"/.generated-*; do
+        [ ! -e "$file" ] || files+=("$file")
+    done
+    tar -C / -cf "$backup/files.tar" "${files[@]#/}"
+}
+
+# Runs when the upgrade ends for any reason after the backup and before it has succeeded.
+restore_previous() {
+    trap - ERR EXIT
+    set +e
+    warn "the upgrade failed, returning to version $old"
+    systemctl stop factoryadmin
+    if [ -d "$app.old" ]; then rm -rf "$app"; mv "$app.old" "$app"; fi
+    rm -rf "$app.new"
+    tar -C / -xf "$backup/files.tar"
+    systemctl daemon-reload
+    local name restored=1
+    name=$(db_value name)
+    db_run mariadb -e "DROP DATABASE \`$name\`; CREATE DATABASE \`$name\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" &&
+        db_run mariadb "$name" < "$backup/database.sql" || restored=0
+    systemctl start factoryadmin
+    if [ "$restored" = 1 ] && healthy; then
+        rm -rf "$backup"
+        warn "version $old is running again"
+    else
+        warn "version $old could not be restored completely, the backup is in $backup"
+    fi
+    systemctl is-active --quiet nginx && nginx -t 2>/dev/null && systemctl reload nginx
+    exit 1
+}
+
+do_upgrade() {
+    check_system
+    load_state
+    old=unknown
+    [ ! -f "$app/VERSION" ] || old=$(<"$app/VERSION")
+    say "Upgrading FactoryAdmin $old to $version"
+    install_tools
+    if [ "${prepared:-0}" = 1 ]; then find_game; else fresh=0; fi
+    check_game
+    install_samba
+    setup_certificate
+    save_previous
+    trap restore_previous EXIT
+    trap 'die "the upgrade stopped at line $LINENO ($BASH_COMMAND)"' ERR
+    copy_program
+    setup_system_files
+    start_services || die "the new version did not start, see the messages above"
+    trap - EXIT
+    rm -rf "$app.old" "$backup"
+    say "FactoryAdmin $version is running at https://$host/"
+}
+
+do_install() {
+    check_system
+    [ -t 0 ] || die "the installation asks questions and needs a terminal"
+    say "FactoryAdmin $version"
+    install_tools
+    local again=0 default_host
+    if [ -f "$state" ]; then
+        info "FactoryAdmin is already installed. Use ./install --upgrade to upgrade it."
+        confirm "Set it up again? The database and the certificate are kept" n || exit 0
+        again=1
+    fi
+    default_host=$(hostname -f 2>/dev/null || hostname); default_host=${default_host,,}
+    [ "$again" = 0 ] || { load_state; default_host=$host; }
+
+    ask host "Web address (host name)" "$default_host" '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' "Use lower-case letters, digits, dots and dashes."
+    ask service "Systemd service of the game" "${service:-satisfactory.service}" '^[A-Za-z0-9_.@-]+$' "Enter the name of the service."
+    [[ $service == *.service ]] || service+=.service
+    local found=''
+    if systemctl cat "$service" >/dev/null 2>&1; then found=$(systemctl show -p WorkingDirectory --value "$service"); fi
+    ask game_dir "Directory of the Satisfactory server" "${game_dir:-${found:-/home/steam/satisfactory}}" '^/[A-Za-z0-9._/-]+$' "Enter an absolute path without spaces."
+    game_dir=${game_dir%/}
+    find_game
+    check_game
+    web_port=${web_port:-8091}
+    while [ "$again" = 0 ] && [ -n "$(ss -Hltn "sport = :$web_port")" ]; do web_port=$((web_port + 1)); done
+
+    admin_name=''
+    if [ "$again" = 0 ] || confirm "Create another administrator or reset a password?" n; then
+        ask admin_name "Administrator name" admin '^[A-Za-z0-9._-]{2,32}$' "Use 2 to 32 letters, digits, dots, dashes or underscores."
+        ask_password
+    fi
+
+    open_web=0 open_game=0 networks='' firewall=none
+    choose_firewall
+    if [ "$firewall" != none ]; then
+        info "Only missing rules are added, the present ones are not changed."
+        if confirm "Open ports 80 and 443 (web) in the firewall ($firewall)?" y; then
+            open_web=1
+            ask networks "Web only for these networks (separate with spaces, empty = everyone)" "" '^([0-9a-fA-F.:]+(/[0-9]+)?( +|$))*$' "Example: 192.168.0.0/16 2001:db8::/32"
+        fi
+        if confirm "Open ports $game_port tcp+udp and $reliable_port tcp (game) for everyone?" "$([ "$fresh" = 1 ] && echo y || echo n)"; then open_game=1; fi
+    fi
+
+    say "Summary"
+    info "Address:   https://$host/ (self-signed certificate)"
+    info "Game:      $game_dir, $service, user $user$([ "$fresh" = 0 ] || echo ", to be installed on the page Updates")"
+    info "Saves:     $saved_dir/SaveGames"
+    case "$firewall $open_web$open_game" in
+        none* | *00) info "Firewall:  not changed" ;;
+        *) info "Firewall:  $firewall,$([ "$open_web" = 0 ] || echo " web for ${networks:-everyone}")$([ "$open_game" = 0 ] || echo " game for everyone")" ;;
+    esac
+    confirm "Install now?" y || exit 0
+
+    install_packages
+    install_samba
+    prepare_game
+    setup_steamcmd
+    setup_database
+    write_config
+    setup_certificate
+    copy_program
+    setup_system_files
+    if [ -n "$admin_name" ]; then
+        say "Creating the administrator $admin_name"
+        printf '%s\n' "$admin_password" | "$app/bin/factoryadmin" --config "$config" set-password "$admin_name"
+    fi
+    setup_firewall
+    start_services || die "FactoryAdmin did not start, see the messages above"
+    rm -rf "$app.old"
+    say "Done. Open https://$host/"
+    info "The browser warns about the self-signed certificate. Replace it any time:"
+    info "$etc/tls/server.crt and $etc/tls/server.key, then: systemctl reload nginx"
+    if [ "$fresh" = 1 ]; then
+        say "Satisfactory itself is not installed yet"
+        info "Sign in, open the page Updates and press Install."
+    else
+        info "After signing in, FactoryAdmin asks once for the administrator password of the game server."
+    fi
+}
+
+case "${1:-}" in
+    '') do_install ;;
+    --upgrade) do_upgrade ;;
+    --help | -h) usage ;;
+    --version) echo "$version" ;;
+    *) usage >&2; exit 2 ;;
+esac
