@@ -290,7 +290,7 @@ if (-not $gameFolder) {
     # The landscape does not depend on what was changed in Models.cs since these two, so that it is not read again for nothing.
     $landEnd = (Get-FileHash "$tool\Land.cs").Hash
     $names = (Get-FileHash "$tool\Names.cs").Hash
-    $landKeys = @("$key $shapeHash $landEnd") + (@('91F553101804A27895992011B556D76AEB9759D9B46ABE73B9EEFA1E75CC6AFD', '3F91DFB3A5FBE72F38679FFA63C29DF899537164C429332D0F6A432CC0626EAB') | ForEach-Object { "$key $_ $names $landEnd" })
+    $landKeys = @("$key $shapeHash $landEnd") + (@('23FF1751D583EED16DD6CA9F1D228A46BB581FFD2C2DBD4414B82E3606453B68', '972199223D49DB2B1CA0AA0E37E018D07FC2AE7E48F744AEBB6E9DAC003F7A90', '91F553101804A27895992011B556D76AEB9759D9B46ABE73B9EEFA1E75CC6AFD', '3F91DFB3A5FBE72F38679FFA63C29DF899537164C429332D0F6A432CC0626EAB') | ForEach-Object { "$key $_ $names $landEnd" })
     $jobs = @(
         @{ To = $icons; List = 'icons.json'; Key = $key; More = @(); Log = $iconLog; Text = 'the pictures of items and buildings' },
         @{ To = $models; List = 'models.json'; Key = "$key $shapeHash"; More = @('models'); Log = "$Result\4-models.log"; Text = 'the shapes and surfaces of buildings, it may take several minutes,' },

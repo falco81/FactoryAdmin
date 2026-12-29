@@ -55,7 +55,8 @@ async function followLive() {
   } else M.people = [];
   if (S.me && M.cv && mapVisible() && S.game.script) {
     try {
-      const d = await api('live?kinds=trains,vehicles,drones'), one = (o, kind) => ({k: 'vehicle', live: true, c: o.ClassName, n: o.Name, x: o.location.x, y: o.location.y, z: o.location.z, r: o.location.rotation, speed: o.ForwardSpeed || o.FlyingSpeed || 0, kind, bad: o.Derailed, raw: o});
+      const d = await api('live?kinds=trains,vehicles,drones'), one = (o, kind) => ({k: 'vehicle', live: true, c: o.ClassName, n: o.Name, x: o.location.x, y: o.location.y, z: o.location.z, r: o.location.rotation - 90, tilt: o.location.pitch, // the other mod counts from the north
+         speed: o.ForwardSpeed || o.FlyingSpeed || 0, kind, bad: o.Derailed, raw: o});
       M.live = [...d.trains.map((o) => one(o, 'train')), ...d.vehicles.map((o) => one(o, 'vehicle')), ...d.drones.map((o) => one(o, 'drone'))].filter((o) => o.x || o.y);
       M.liveAt = Date.now();
     } catch (e) { M.live = []; M.liveAt = 0; }

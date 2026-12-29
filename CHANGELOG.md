@@ -1,5 +1,15 @@
 # Changes
 
+## 1.9.2 (2026-12-29)
+
+* Trains on the 3D map go along their tracks, also through curves, switches and slopes, and have all their cars
+* Trains, trucks and drones no longer stand across their way, on both maps
+* Drones and vehicles lean with the slope
+
+For the following run `build.ps1` again and upload the new package of FactoryAdmin Live. It can wait, only machines in the distance change:
+
+* The coarse shapes of machines that 1.9.1 promised are really taken now
+
 ## 1.9.1 (2026-12-29)
 
 * Buildings on the 3D map have the colours that they have in the game: those of the factory, own colours, metals and the grey of foundations.

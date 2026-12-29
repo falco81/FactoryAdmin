@@ -630,7 +630,7 @@ public class Models(Func<string, IPackage?> shipped, string content, string targ
                 // The last level of a tree is a picture that turns to the player, it cannot be used here.
                 var levels = mesh!.Levels.Where(l => l.Sections.Any(s => s.Triangles > 0 && Surface(s.Slot) >= 0)).ToList();
                 // That of a building is a box with a picture in fixed colours, any other level is better.
-                if (near == Near && levels.Where(l => !l.Sections.Any(s => Slot(s.Slot).Contains("Imposter"))).ToList() is { Count: > 0 } real) levels = real;
+                if (near == Near && levels.Where(l => !l.Sections.Any(s => s.Triangles > 0 && Paint(Slot(s.Slot)).Texture.Contains("Imposter"))).ToList() is { Count: > 0 } real) levels = real;
                 if (Fitting(levels, share) is not { } level) continue;
                 int first = corners.Count;
                 var verts = level.At;

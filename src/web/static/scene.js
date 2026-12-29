@@ -258,16 +258,21 @@ const ask3D = () => { if (G3.on && G3.gl && !G3.asked) G3.asked = requestAnimati
 function movingThings(now) {
   const list = mapThings().filter((o) => o.live || o.client), seen = new Set(); let glide = false;
   for (const o of list) {
-    const key = o.client ? playerKey(o.client) : o.kind + (o.raw.ID || o.raw.Name || o.n), to = [o.x / 100, o.y / 100, (o.z || 0) / 100, (o.r || 0) * Math.PI / 180]; seen.add(key);
+    const key = o.client ? playerKey(o.client) : o.kind + (o.raw.ID || o.raw.Name || o.n), to = [o.x / 100, o.y / 100, (o.z || 0) / 100, (o.r || 0) * Math.PI / 180, (o.tilt || 0) * Math.PI / 180]; seen.add(key);
     let m = G3.moving.get(key); if (!m) G3.moving.set(key, m = {from: to, to, at: now, now: to});
-    if (to.some((x, i) => Math.abs(x - m.to[i]) > 0.001)) { m.from = Math.hypot(to[0] - m.now[0], to[1] - m.now[1]) > 400 ? to : m.now; m.to = to; m.at = now; }
+    m.thing = o; const train = o.kind === 'train', moved = to.some((x, i) => Math.abs(x - m.to[i]) > 0.001);
+    if (train && (moved || m.railed !== G3.stamp)) { const far = gap3(to, m.now) > 400; railTrain(m, to, m.rail && !far ? trainSpot(m, now) : null, now); if (!moved) m.at = now; }
+    if (moved) { m.from = Math.hypot(to[0] - m.now[0], to[1] - m.now[1]) > 400 ? to : m.now; m.to = to; m.at = now; }
     const k = Math.min(1, (now - m.at) / 4200); if (k < 1) glide = true;
     const turn = ((m.to[3] - m.from[3] + 3 * Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-    m.now = [0, 1, 2].map((i) => m.from[i] + (m.to[i] - m.from[i]) * k).concat(m.from[3] + turn * k); m.thing = o;
+    m.now = [0, 1, 2].map((i) => m.from[i] + (m.to[i] - m.from[i]) * k).concat(m.from[3] + turn * k, to[4]); if (train) trainNow(m, now);
   }
   for (const k of G3.moving.keys()) if (!seen.has(k)) G3.moving.delete(k);
   return glide;
 }
+
+/** Everything that moves, a train as all its cars. */
+const livelyThings = () => [...G3.moving.values()].flatMap((m) => m.cars && m.thing.kind === 'train' ? m.cars.map((c) => ({thing: m.thing, ...c})) : [m]);
 
 function frame3D(now) {
   G3.asked = 0; const gl = G3.gl, cv = G3.cv; if (!G3.on || !gl || !cv.width || gl.isContextLost() || !mapVisible()) { G3.last = 0; return; }
@@ -333,7 +338,7 @@ function drawBeams() {
 function drawParts(mode) {
   const gl = G3.gl, {p, u} = G3.parts; gl.useProgram(p); gl.bindVertexArray(G3.vao);
   giveLight(G3.parts); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
-  const lively = [...G3.moving.values()], hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
+  const lively = livelyThings(), hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
   const draw = (shape, from, count, base, plan, stride = 24, tone = null) => {
     gl.uniform1i(u.plan, plan || 0); gl.uniform1i(u.toned, tone ? 1 : 0); if (tone) gl.uniform3fv(u['tones[0]'], tone);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, from * stride); gl.vertexAttribPointer(3, 4, gl.SHORT, true, stride, from * stride + 16); if (stride === 28) gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24);
@@ -354,10 +359,10 @@ function drawParts(mode) {
   G3.alive = [];
   if (lively.length) {
     const b = new ArrayBuffer(lively.length * 24), v = new DataView(b);
-    lively.forEach((m, i) => { const [x, y, z, r] = m.now; [x, y, z, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); v.setInt16(i * 24 + 20, Math.sin(r / 2) * 32767, true); v.setInt16(i * 24 + 22, Math.cos(r / 2) * 32767, true); });
+    lively.forEach((m, i) => { const [x, y, z, r, up = 0] = m.now, turn = [Math.sin(r / 2) * Math.sin(up / 2), -Math.cos(r / 2) * Math.sin(up / 2), Math.sin(r / 2) * Math.cos(up / 2), Math.cos(r / 2) * Math.cos(up / 2)]; [x, y, z, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); turn.forEach((n, k) => v.setInt16(i * 24 + 16 + k * 2, n * 32767, true)); });
     gl.bindBuffer(gl.ARRAY_BUFFER, G3.lively); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW);
     lively.forEach((m, i) => {
-      const own = (m.thing.c || '').replace(/_C$/, ''), cls = MACHINES[own] || MODELS.classes && MODELS.classes[own] ? own + '_C' : m.thing.kind === 'train' ? 'BP_Locomotive_C' : m.thing.kind === 'drone' ? 'BP_DroneTransport_C' : 'BP_Truck_C', id = (G3.count || 0) + 1 + i, s = modelsOn() && !m.thing.client ? modelOf(cls) : null;
+      const own = (m.cls || m.thing.c || '').replace(/_C$/, ''), cls = MACHINES[own] || MODELS.classes && MODELS.classes[own] ? own + '_C' : m.thing.kind === 'train' ? 'BP_Locomotive_C' : m.thing.kind === 'drone' ? 'BP_DroneTransport_C' : 'BP_Truck_C', id = (G3.count || 0) + 1 + i, s = modelsOn() && !m.thing.client ? modelOf(cls) : null;
       if (s && !s.lods) askShape(s); if (s && s.lods && s.lods.length) G3.alive.push([s, i, id]); else draw(shapeOf(cls), i, 1, id);
     });
   }
@@ -403,7 +408,7 @@ function pick3D(px, py) {
   drawLand(false, true); drawThings(3); drawParts(1); gl.readPixels(...box, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   let id = 0, far = 99; for (let i = 0; i < b.length; i += 4) { const n = b[i] | b[i + 1] << 8 | b[i + 2] << 16, d = Math.hypot(i / 4 % box[2] - R, Math.floor(i / 4 / box[2]) - R); if (n && d < far) { id = n; far = d; } }
   if (!id) return null;
-  if (id > G3.count) { const m = [...G3.moving.values()][id - G3.count - 1]; return m && {thing: m.thing, at: m.now, index: null}; }
+  if (id > G3.count) { const m = livelyThings()[id - G3.count - 1]; return m && {thing: m.thing, at: m.now, index: null}; }
   const i = id - 1, g = G3.groups.find((o) => i >= o.from && i < o.from + o.count), at = [...G3.values.subarray(i * 6, i * 6 + 3)];
   const known = !g.way && (M.data.named || []).find((o) => o.c === g.cls && Math.abs(o.x / 100 - at[0]) < 0.03 && Math.abs(o.y / 100 - at[1]) < 0.03 && Math.abs(o.z / 100 - at[2]) < 0.03);
   return {thing: known || {k: g.kind, c: g.cls, x: at[0] * 100, y: at[1] * 100, z: at[2] * 100}, at, index: i};
