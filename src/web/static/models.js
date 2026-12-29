@@ -76,17 +76,41 @@ function modelOf(cls) {
   const key = cls.replace(/_C$/, ''), known = MODELS.classes && MODELS.classes[key]; if (!known) return null;
   let s = MODELS.shapes.get(key); if (!s) MODELS.shapes.set(key, s = {asked: false, lods: null, file: known.f}); return s;
 }
+const ENOUGH = 2000; // triangles of a shape in the distance
+/** A coarse shape for the distance out of a finer one: corners in one small cube move to one place, so that no holes appear. */
+function coarser(b, from, l, size) {
+  const raw = b.slice(from + l.v[0], from + l.v[0] + l.v[1] * 16), place = new Int16Array(raw), up = new Int8Array(raw), data = b.slice(from + l.i[0], from + l.i[0] + l.i[1] * l.i[2]), numbers = l.i[2] === 4 ? new Uint32Array(data) : new Uint16Array(data), most = Math.max(...size);
+  const half = (x) => { const e = x >> 10 & 31, f = x & 1023, v = e ? 2 ** (e - 15) * (1 + f / 1024) : f * 2 ** -24; return x & 32768 ? -v : v; };
+  const skin = new Int32Array(l.v[1]); for (let i = 0; i < l.v[1]; i++) skin[i] = (Math.floor(half(place[i * 8 + 6] & 65535) * 3) & 15) * 128 + (Math.floor(half(place[i * 8 + 7] & 65535) * 3) & 15) * 8 + (up[i * 16 + 8] > 0 ? 4 : 0) + (up[i * 16 + 9] > 0 ? 2 : 0) + (up[i * 16 + 10] > 0 ? 1 : 0); // corners far apart on the picture or turned elsewhere stay apart
+  for (let cubes = 120; ; cubes *= 0.8) {
+    const cell = new Int32Array(l.v[1]), side = size.map((x) => x / most * cubes / 65536); for (let i = 0; i < cell.length; i++) cell[i] = Math.floor((place[i * 8] + 32768) * side[0]) << 14 | Math.floor((place[i * 8 + 1] + 32768) * side[1]) << 7 | Math.floor((place[i * 8 + 2] + 32768) * side[2]);
+    const spots = new Map(); for (let i = 0; i < cell.length; i++) { let m = spots.get(cell[i]); if (!m) spots.set(cell[i], m = [0, 0, 0, 0]); for (let k = 0; k < 3; k++) m[k] += place[i * 8 + k]; m[3]++; }
+    const out = [], parts = [], corners = [];
+    for (const [m, first, count] of l.parts) {
+      const one = new Map(), seen = new Set(), start = out.length, pick = (i) => { const k = cell[i] * 2048 + skin[i], n = one.get(k); if (n !== undefined) return n; one.set(k, corners.length); return corners.push(i) - 1; };
+      for (let i = first; i < first + count; i += 3) {
+        const [p, q, r] = [numbers[i], numbers[i + 1], numbers[i + 2]]; if (cell[p] === cell[q] || cell[q] === cell[r] || cell[p] === cell[r]) continue;
+        const t = [pick(p), pick(q), pick(r)], least = t.indexOf(Math.min(...t)), k = t[least] + ',' + t[(least + 1) % 3] + ',' + t[(least + 2) % 3]; if (seen.has(k)) continue; seen.add(k); out.push(...t);
+      }
+      if (out.length > start) parts.push([m, start, out.length - start]);
+    }
+    if (out.length > ENOUGH * 3 && cubes >= 8) continue;
+    const own = new Int16Array(corners.length * 8); corners.forEach((i, n) => { own.set(place.subarray(i * 8, i * 8 + 8), n * 8); const m = spots.get(cell[i]); for (let k = 0; k < 3; k++) own[n * 8 + k] = Math.round(m[k] / m[3]); });
+    return {corners: own, numbers: l.i[2] === 4 ? new Uint32Array(out) : new Uint16Array(out), parts};
+  }
+}
 function askShape(s) {
   if (s.asked) return; s.asked = true;
   fetchModel(s.file, {then(b) {
     const gl = G3.gl, size = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, size))), from = 4 + size; s.low = head.low; s.size = head.size;
-    s.lods = head.lods.map((l) => {
+    const last = head.lods[head.lods.length - 1], rough = last && last.i[1] > ENOUGH * 4.5 && !/^land|ProjectAssembly/.test(s.file) ? coarser(b, from, last, s.size) : null, all = rough && rough.parts.length ? [head.lods[0], {...last, parts: rough.parts, own: rough.numbers, corners: rough.corners}] : head.lods;
+    s.lods = all.map((l) => {
       const vao = gl.createVertexArray(), corners = gl.createBuffer(), numbers = gl.createBuffer(); gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(b, from + l.v[0], l.v[1] * 16), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.bufferData(gl.ARRAY_BUFFER, l.corners || new Uint8Array(b, from + l.v[0], l.v[1] * 16), gl.STATIC_DRAW);
       gl.vertexAttribPointer(0, 4, gl.SHORT, true, 16, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 16, 8); gl.vertexAttribPointer(5, 2, gl.HALF_FLOAT, false, 16, 12);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, numbers); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(b, from + l.i[0], l.i[1] * l.i[2]), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, numbers); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, l.own || new Uint8Array(b, from + l.i[0], l.i[1] * l.i[2]), gl.STATIC_DRAW);
       for (const i of [0, 1, 2, 3, 4, 5]) gl.enableVertexAttribArray(i); for (const i of [2, 3, 4]) gl.vertexAttribDivisor(i, 1); gl.bindVertexArray(null);
-      return {vao, corners, numbers, parts: l.parts, each: l.i[2], kind: l.i[2] === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, cost: l.i[1] / 3};
+      return {vao, corners, numbers, parts: l.parts, each: l.i[2], kind: l.i[2] === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, cost: (l.own ? l.own.length : l.i[1]) / 3};
     });
   }});
 }

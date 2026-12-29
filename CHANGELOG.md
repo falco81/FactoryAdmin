@@ -1,5 +1,9 @@
 # Changes
 
+## 1.9.3 (2026-12-29)
+
+* The 3D map makes coarse shapes for the distance itself where the game has none, so that large factories are drawn faster
+
 ## 1.9.2 (2026-12-29)
 
 * Trains on the 3D map go along their tracks, also through curves, switches and slopes, and have all their cars
