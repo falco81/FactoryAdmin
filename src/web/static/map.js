@@ -18,7 +18,7 @@ function mapState() {
 }
 const showMapState = () => { const e = $('map-state'); if (e) e.textContent = mapState(); };
 let paintAsked = 0;
-const repaintMap = () => { if (M.cv && !paintAsked) paintAsked = requestAnimationFrame(() => { paintAsked = 0; renderMap(); }); };
+const repaintMap = () => { if (G3.on) ask3D(); else if (M.cv && !paintAsked) paintAsked = requestAnimationFrame(() => { paintAsked = 0; renderMap(); }); };
 
 async function loadMap() {
   try {
@@ -29,6 +29,7 @@ async function loadMap() {
     for (let i = 0; i < (d.points || []).length; i += 3) { const k = d.kinds[d.points[i]]; (M.sets[k] = M.sets[k] || []).push(d.points[i + 1], d.points[i + 2]); }
     M.sets.parts = d.parts || [];
     if (d.picture !== !!M.picture) loadMapPicture(d.picture);
+    if (G3.on) loadScene().catch(report);
   } finally { showMapState(); repaintMap(); }
 }
 function loadMapPicture(there) {
@@ -158,8 +159,9 @@ function mapInfo(o) {
   repaintMap();
 }
 /** Shows a place given in centimetres, as the game counts. */
-function showOnMap(x, y) {
+function showOnMap(x, y, z) {
   M.x = x / 100; M.y = y / 100; M.scale = 3 * (devicePixelRatio || 1); M.goal = true;
+  if (G3.on) look3D(x / 100, y / 100, z === undefined ? undefined : z / 100);
   if (S.over && $('panel').offsetWidth > $('main').clientWidth - 200) closePanel(); // nothing of the map would be seen
   if (S.view !== 'live' && !S.over) go('live');
   repaintMap();
@@ -169,7 +171,7 @@ function mapFindBox() {
   const i = h('input', {type: 'search', class: 'map-find', placeholder: t('map_find'), 'aria-label': t('map_find'), value: M.find, oninput: () => { M.find = i.value.trim(); repaintMap(); }, onkeydown: (e) => {
     if (e.key !== 'Enter' || !M.find) return;
     const all = mapThings().filter((o) => plainText(thingName(o)).includes(plainText(M.find))); if (!all.length) { toast(t('map_not_found'), true); return; }
-    M.at = ((M.at || 0) + 1) % all.length; const o = all[M.at]; showOnMap(o.x, o.y); mapInfo(o);
+    M.at = ((M.at || 0) + 1) % all.length; const o = all[M.at]; showOnMap(o.x, o.y, o.z); mapInfo(o);
   }});
   i.setAttribute('list', 'map-names');
   return h('span', {}, i, list);
@@ -188,7 +190,7 @@ const mapNamed = (k) => (M.data && M.data.named || []).filter((o) => o.k === k).
 
 function mountMap(stage) {
   const cv = M.cv = h('canvas', {tabindex: '0', 'aria-label': t('live')});
-  const box = M.box = h('div', {class: 'map'}, cv, h('div', {class: 'coords', id: 'map-info', hidden: true}), h('div', {id: 'map-place'}), h('div', {id: 'map-scale'}, h('i'), h('span')), h('div', {class: 'zoom'}, h('button', {type: 'button', 'aria-label': t('zoom_in'), title: t('zoom_in'), onclick: () => zoomTo(1.6)}, '+'), h('button', {type: 'button', 'aria-label': t('zoom_out'), title: t('zoom_out'), onclick: () => zoomTo(1 / 1.6)}, '−'), h('button', {type: 'button', 'aria-label': t('zoom_all'), title: t('zoom_all'), onclick: () => { M.scale = 0; repaintMap(); }}, '⤢')));
+  const box = M.box = h('div', {class: 'map'}, cv, h('div', {class: 'coords', id: 'map-info', hidden: true}), h('div', {id: 'map-place'}), h('div', {id: 'map-scale'}, h('i'), h('span')), h('div', {class: 'zoom'}, h('button', {type: 'button', 'aria-label': t('zoom_in'), title: t('zoom_in'), onclick: () => G3.on ? zoom3D(1.6) : zoomTo(1.6)}, '+'), h('button', {type: 'button', 'aria-label': t('zoom_out'), title: t('zoom_out'), onclick: () => G3.on ? zoom3D(1 / 1.6) : zoomTo(1 / 1.6)}, '−'), h('button', {type: 'button', 'aria-label': t('zoom_all'), title: t('zoom_all'), onclick: () => { if (G3.on) placeCamera(); M.scale = 0; repaintMap(); }}, '⤢')));
   stage.replaceChildren(box);
   const world = ([px, py]) => [M.x + (px - cv.width / 2) / M.scale, M.y + (py - cv.height / 2) / M.scale];
   const point = (e) => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
@@ -207,6 +209,7 @@ function mountMap(stage) {
   cv.addEventListener('wheel', (e) => { e.preventDefault(); zoomTo(Math.exp(-Math.max(-200, Math.min(200, e.deltaY * (e.deltaMode ? 40 : 1))) / 350), point(e)); }, {passive: false});
   cv.addEventListener('contextmenu', (e) => { if (e.shiftKey) return; e.preventDefault(); ptr.clear(); box.classList.remove('drag'); const p = point(e), o = nearest(p); mapInfo(o); popup({clientX: e.clientX, clientY: e.clientY}, mapItems(o, ...world(p))); });
   cv.addEventListener('keydown', (e) => { const s = 120 / M.scale, k = {ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s]}[e.key]; if (k) { e.preventDefault(); M.x += k[0]; M.y += k[1]; repaintMap(); } else if (e.key === '+' || e.key === '=') zoomTo(1.6); else if (e.key === '-') zoomTo(1 / 1.6); else if (e.key === 'Escape') mapInfo(null); });
-  new ResizeObserver(() => { const k = devicePixelRatio || 1; cv.width = Math.round(box.clientWidth * k); cv.height = Math.round(box.clientHeight * k); renderMap(); }).observe(box);
+  mount3D(box);
+  new ResizeObserver(() => { const k = devicePixelRatio || 1; cv.width = Math.round(box.clientWidth * k); cv.height = Math.round(box.clientHeight * k); G3.cv.width = cv.width; G3.cv.height = cv.height; if (G3.on) ask3D(); else renderMap(); }).observe(box);
   document.addEventListener('visibilitychange', () => { if (mapVisible()) { wakeMap(); followLive(); } });
 }

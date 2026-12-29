@@ -267,6 +267,11 @@ type thing struct {
 	Text  string // the name that a player has given it
 	On    *bool
 	Extra string
+
+	Turn [4]float32 // the whole rotation as a quaternion
+	Line []float32  // belts, pipes and rails: points along the way in metres, from X, Y, Z
+	Long float64    // height of a lift, length of a beam
+	Ends [2]string  // power lines: names of both buildings
 }
 
 // world is what a saved game tells about the factory.
@@ -398,6 +403,7 @@ type objectHead struct {
 	actor       bool
 	x, y, z     float64
 	yaw         float64
+	turn        [4]float32
 	placed      bool
 }
 
@@ -440,6 +446,7 @@ func (r *worldReader) level(persistent bool) error {
 			t.i32()
 			qx, qy, qz, qw := t.f32(), t.f32(), t.f32(), t.f32()
 			o.yaw = math.Atan2(2*(qw*qz+qx*qy), 1-2*(qy*qy+qz*qz)) * 180 / math.Pi
+			o.turn = [4]float32{float32(qx), float32(qy), float32(qz), float32(qw)}
 			o.x, o.y, o.z = t.f32(), t.f32(), t.f32()
 			t.take(12)
 			o.placed = t.i32() == 1
@@ -575,7 +582,23 @@ func (r *worldReader) object(o *objectHead, raw []byte, version, ue5 int) {
 			}
 		}
 	case need:
-		t := thing{Class: o.class, Name: o.name, X: o.x, Y: o.y, Z: o.z, Yaw: o.yaw}
+		t := thing{Class: o.class, Name: o.name, X: o.x, Y: o.y, Z: o.z, Yaw: o.yaw, Turn: o.turn}
+		if a, ok := v["mSplineData"].([]any); ok {
+			t.Line = alongSpline(a)
+		}
+		if m, ok := v["mTopTransform"].(map[string]any); ok {
+			if at, ok := m["Translation"].([3]float64); ok {
+				t.Long = at[2]
+			}
+		}
+		if strings.HasPrefix(o.class, "Build_PowerLine") {
+			if p.i32() > 0 {
+				p.take(16)
+			}
+			if a, b := p.ref(), p.ref(); !p.bad {
+				t.Ends = [2]string{ownerName(a), ownerName(b)}
+			}
+		}
 		t.Text = text("mSwitchTag", "mBuildingTag", "mStationName", "mSignText", "mRadarTowerName", "mPlayerName", "mCachedPlayerName")
 		if x, ok := v["mIsSwitchOn"].(bool); ok {
 			t.On = &x
@@ -616,8 +639,8 @@ func (r *worldReader) light(p *props, version int) {
 	for n := p.i32(); n > 0 && !p.bad; n-- {
 		class := shortName(p.ref())
 		for m := p.i32(); m > 0 && !p.bad; m-- {
-			p.take(32)
-			t := thing{Class: class, X: p.f64(), Y: p.f64(), Z: p.f64()}
+			turn := [4]float32{float32(p.f64()), float32(p.f64()), float32(p.f64()), float32(p.f64())}
+			t := thing{Class: class, X: p.f64(), Y: p.f64(), Z: p.f64(), Turn: turn}
 			p.take(24)
 			for i := 0; i < 4; i++ {
 				p.ref()
@@ -629,7 +652,10 @@ func (r *worldReader) light(p *props, version int) {
 			p.ref()
 			if kind >= 2 && p.i32() != 0 { // data of its own type, such as the length of a beam
 				p.ref()
-				p.take(p.i32())
+				own := &props{bin: bin{b: p.take(p.i32())}, full: p.full}
+				if n, ok := own.list()["BeamLength"].(float64); ok {
+					t.Long = n
+				}
 			}
 			if kind >= 3 {
 				p.u8()
@@ -777,7 +803,7 @@ func (p *props) structure(kind string, size int) any {
 		return [3]float64{p.f32(), p.f32(), p.f32()}
 	}
 	switch kind {
-	case "Guid", "LinearColor", "Color", "Rotator", "Quat", "Box", "IntPoint", "IntVector4", "DateTime", "TimerHandle", "InventoryItem", "FluidBox", "RailroadTrackPosition", "ClientIdentityInfo", "PlayerInfoHandle", "UniqueNetIdRepl", "Transform":
+	case "Guid", "LinearColor", "Color", "Rotator", "Quat", "Box", "IntPoint", "IntVector4", "DateTime", "TimerHandle", "InventoryItem", "FluidBox", "RailroadTrackPosition", "ClientIdentityInfo", "PlayerInfoHandle", "UniqueNetIdRepl":
 		return nil
 	}
 	return p.list()
@@ -815,7 +841,7 @@ func (p *props) array(t tagType) any {
 			v = p.str()
 		case "StructProperty":
 			switch inner {
-			case "MapMarker", "PrefabTextElementSaveData":
+			case "MapMarker", "PrefabTextElementSaveData", "SplinePointData":
 				v = p.list()
 			default:
 				return nil

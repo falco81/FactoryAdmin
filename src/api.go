@@ -31,6 +31,7 @@ type server struct {
 	updates     updates
 	gameUpdates updates
 	factory     factory
+	scene       sceneCache
 	status      status
 	backups     backups
 	messages    messages
@@ -95,7 +96,7 @@ func (s *server) routes() http.Handler {
 		"POST /api/action": s.postAction, "GET /api/bans": s.getBans, "POST /api/connect": s.postConnect,
 		"GET /api/settings": s.getSettings, "POST /api/settings": s.postSetting, "POST /api/secret": s.postSecret,
 		"GET /api/saves": s.getSaves, "POST /api/saves": s.postSave, "GET /api/saves/file": s.downloadSave, "PUT /api/saves/file": s.uploadSave,
-		"GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap,
+		"GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap, "GET /api/scene": s.getScene,
 		"GET /api/live": s.getLive, "GET /api/map/picture": s.getMapPicture, "PUT /api/map/picture": s.putMapPicture, "POST /api/map/picture": s.dropMapPicture,
 		"GET /api/blueprints": s.getBlueprints, "POST /api/blueprints": s.postBlueprint, "GET /api/blueprints/file": s.downloadBlueprint, "PUT /api/blueprints/file": s.uploadBlueprint,
 		"GET /api/mods": s.getMods, "POST /api/mods": s.postMods, "GET /api/mods/catalogue": s.getModCatalogue, "GET /api/mods/one": s.getMod, "GET /api/mods/live": s.getLiveReason, "GET /api/mods/information": s.getCatalogueState, "POST /api/mods/information": s.postCatalogueState,

@@ -7,6 +7,9 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 
 * **Factory map**: everything that is built, read from the newest save, with moving players, trains, vehicles and drones,
   search, layers and operations on the right mouse button. A picture of your own can lie under it
+* **3D view** of the factory in the browser: buildings, belts, pipes, rails and wires as simple shapes of about the real size,
+  moving trains, vehicles, drones and players, a click tells what it is. The graphics card of the visitor draws it, the server
+  only sends the places. It needs WebGL 2 and shows no terrain, because a saved game has none
 * **Admin panel** over the map: every page of the interface beside it, with a first page of quick actions. The button
   above the map or Alt+Q opens it, in full screen too
 * **Overview**: server state, start, stop, restart, save, name and passwords of the server, development over 90 days

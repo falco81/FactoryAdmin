@@ -1,5 +1,13 @@
 # Changes
 
+## 1.3.0 (2026-12-29)
+
+* **3D view** of the factory on the page Live factory: foundations, walls, machines, belts with their curves, pipes, rails and
+  wires, as they stand in the newest saved game. Trains, vehicles, drones and players move through it with live data
+* The browser draws everything on its own graphics card. The server sends the whole factory once for each saved game
+* Click a building to see what it is, right-click for actions, double-click to go there, or follow a player or a vehicle
+* Buildings are simple shapes of about the real size. The game does not store the terrain in a save, so the ground is flat
+
 ## 1.2.0 (2026-12-29)
 
 Server rules, warnings and bans work like in OpenTTDAdmin:

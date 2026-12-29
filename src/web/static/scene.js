@@ -1,0 +1,308 @@
+'use strict';
+/* The factory in 3D. The server sends one block of numbers per saved game, the graphics card of the browser does the rest.
+   The axes are those of the game: X east, Y south, Z up, here in metres. */
+
+const G3 = {on: false, cv: null, over: null, gl: null, groups: [], stamp: -1, loading: false, eye: [0, 0, 0], at: [0, 0, 0], yaw: -1.1, pitch: 0.65, far: 260, ground: 0, keys: new Set(), pick: null, follow: null, moving: new Map(), asked: 0, last: 0, placed: false};
+try { G3.on = localStorage.getItem('map-3d') === '1'; } catch (e) { /* optional */ }
+
+const VERTEX = `#version 300 es
+precision highp float; precision highp int;
+layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q;
+uniform mat4 view; uniform vec3 eye, size, off; uniform int along; uniform float whole, grow; uniform int base;
+out vec3 vn, vp, vu; out vec3 vs; flat out int id;
+vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
+void main() {
+  float len = at.w == 0.0 ? whole : at.w; vec3 s = size, l = p * size + off;
+  if (along == 1) { l.x = (p.x + 0.5) * len; s.x = abs(len); } else if (along == 2) { l.z = p.z * len; s.z = abs(len); }
+  l += sign(p - vec3(0, 0, 0.5)) * grow;
+  vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
+  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; id = base + gl_InstanceID; gl_Position = view * vec4(w, 1);
+}`;
+const FRAGMENT = `#version 300 es
+precision highp float; precision highp int;
+in vec3 vn, vp, vu, vs; flat in int id;
+uniform vec3 colour, sky; uniform float fog, edges, alpha; uniform int mode;
+out vec4 frag;
+void main() {
+  if (mode == 1) { frag = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0; return; }
+  if (mode == 2) { frag = vec4(colour, alpha); return; }
+  vec3 n = normalize(vn); float sun = max(0.0, dot(n, normalize(vec3(-0.45, -0.6, 0.85))));
+  vec3 c = colour * (0.56 + 0.12 * n.z + 0.42 * sun);
+  if (edges > 0.5) { // darker rims make single parts visible
+    vec3 d = (0.5 - abs(vu)) * vs; float a = min(d.x, min(d.y, d.z)), b = max(d.x, max(d.y, d.z)), m = d.x + d.y + d.z - a - b, w = length(vp) * 0.0016;
+    c *= 1.0 - 0.38 * (1.0 - smoothstep(0.03, 0.05 + w, m)) * clamp(1.4 - w * 1.2, 0.0, 1.0) * step(0.3, b);
+  }
+  frag = vec4(mix(sky, c, exp(-length(vp) * fog)), 1);
+}`;
+const GROUND_V = `#version 300 es
+precision highp float; layout(location=0) in vec2 p; uniform mat4 view; uniform vec3 eye; uniform vec4 box; uniform float height; out vec3 w; out vec2 uv;
+void main() { uv = p; w = vec3(mix(box.xy, box.zw, p), height) - eye; gl_Position = view * vec4(w, 1); }`;
+const GROUND_F = `#version 300 es
+precision highp float; in vec3 w; in vec2 uv; uniform vec3 eye, sky; uniform float fog; uniform sampler2D picture; uniform bool there; out vec4 frag;
+float grid(vec2 g, float step) { vec2 a = abs(fract(g / step - 0.5) - 0.5) * step, d = fwidth(g); vec2 l = 1.0 - smoothstep(d * 0.5, d * 1.6, a); return max(l.x, l.y) * clamp(1.0 - max(d.x, d.y) * 4.0 / step, 0.0, 1.0); }
+void main() {
+  vec2 g = w.xy + eye.xy; vec3 c = there ? texture(picture, uv).rgb * 0.8 : vec3(0.17, 0.215, 0.2);
+  float l = max(grid(g, 8.0) * 0.35, max(grid(g, 100.0) * 0.7, grid(g, 1000.0))); c = mix(c, vec3(0.62, 0.7, 0.68), l * 0.45);
+  frag = vec4(mix(sky, c, exp(-length(w) * fog)), 1);
+}`;
+const SKY = [0.60, 0.71, 0.77];
+
+const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); };
+
+/* ---- forms ---- */
+
+/** Every form lies in the cube from -0.5 to 0.5, its bottom at 0: six numbers for each corner. */
+function makeForms() {
+  const v = [], forms = [], corner = (p, n) => v.push(...p, ...n);
+  const flat = (...pts) => { const n = unit3(cross3(sub3(pts[1], pts[0]), sub3(pts[2], pts[0]))); for (let i = 2; i < pts.length; i++) { corner(pts[0], n); corner(pts[i - 1], n); corner(pts[i], n); } };
+  const form = (f) => { const from = v.length / 6; f(); forms.push([from, v.length / 6 - from]); };
+  const a = -0.5, b = 0.5;
+  form(() => { flat([a, a, 1], [b, a, 1], [b, b, 1], [a, b, 1]); flat([a, b, 0], [b, b, 0], [b, a, 0], [a, a, 0]); flat([b, a, 0], [b, b, 0], [b, b, 1], [b, a, 1]); flat([a, b, 0], [a, a, 0], [a, a, 1], [a, b, 1]); flat([b, b, 0], [a, b, 0], [a, b, 1], [b, b, 1]); flat([a, a, 0], [b, a, 0], [b, a, 1], [a, a, 1]); });
+  const N = 16, round = (i) => [Math.cos(i / N * 2 * Math.PI) / 2, Math.sin(i / N * 2 * Math.PI) / 2];
+  const barrel = (put) => { for (let i = 0; i < N; i++) { const p = round(i), q = round(i + 1), side = (r, z) => put([r[0], r[1], z], [r[0] * 2, r[1] * 2, 0]); side(p, 0); side(q, 0); side(q, 1); side(p, 0); side(q, 1); side(p, 1); for (const z of [0, 1]) { const n = [0, 0, z * 2 - 1]; put([0, 0, z], n); put([p[0], p[1], z], n); put([q[0], q[1], z], n); } } };
+  form(() => barrel(corner));
+  form(() => { flat([a, a, 1], [b, a, 0], [b, b, 0], [a, b, 1]); flat([a, b, 0], [b, b, 0], [b, a, 0], [a, a, 0]); flat([a, b, 0], [a, a, 0], [a, a, 1], [a, b, 1]); flat([a, a, 0], [b, a, 0], [a, a, 1]); flat([b, b, 0], [a, b, 0], [a, b, 1]); });
+  form(() => barrel((p, n) => corner([p[2] - 0.5, p[1], p[0] + 0.5], [n[2], n[1], n[0]])));
+  form(() => { const at = (i, j) => { const r = round(i), u = j / 5 * Math.PI / 2; return [[r[0] * Math.cos(u), r[1] * Math.cos(u), Math.sin(u)], unit3([r[0] * 2 * Math.cos(u), r[1] * 2 * Math.cos(u), Math.sin(u)])]; }; for (let i = 0; i < N; i++) for (let j = 0; j < 5; j++) for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) corner(...at(i + x, j + y)); });
+  return [new Float32Array(v), forms];
+}
+
+/* ---- the graphics card ---- */
+
+function startGL() {
+  const gl = G3.cv.getContext('webgl2', {antialias: true, alpha: false, powerPreference: 'high-performance'});
+  if (!gl) return false;
+  const program = (vs, fs) => {
+    const p = gl.createProgram();
+    for (const [kind, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); }
+    gl.linkProgram(p); const u = {};
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return {p, u};
+  };
+  G3.gl = gl; G3.parts = program(VERTEX, FRAGMENT); G3.floor = program(GROUND_V, GROUND_F);
+  const [corners, forms] = makeForms(); G3.forms = forms; G3.vao = gl.createVertexArray(); gl.bindVertexArray(G3.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+  for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
+  for (const i of [2, 3]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+  G3.floorVao = gl.createVertexArray(); gl.bindVertexArray(G3.floorVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null;
+  gl.enable(gl.DEPTH_TEST);
+  if (G3.block) sendBlock();
+  return true;
+}
+function sendBlock() { const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, G3.still); gl.bufferData(gl.ARRAY_BUFFER, G3.block, gl.STATIC_DRAW); }
+
+async function loadScene() {
+  if (G3.loading || !M.data || G3.stamp === M.data.stamp) return;
+  G3.loading = true;
+  try {
+    const r = await fetch('api/scene?stamp=' + G3.stamp, {credentials: 'same-origin'});
+    if (r.status === 204) return;
+    if (!r.ok) throw new Error(t('d3_fail'));
+    const b = await r.arrayBuffer(), size = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, size)));
+    G3.block = new Uint8Array(b, 4 + size); G3.values = new Float32Array(b, 4 + size); G3.stamp = head.stamp; G3.pick = null;
+    let from = 0; G3.groups = head.groups.map((g) => { const o = {cls: g.c, kind: g.k, count: g.n, from, shape: shapeOf(g.c, g.l), way: !!g.l}; from += g.n; return o; }); G3.count = from;
+    findGround(); if (!G3.placed) placeCamera();
+    if (G3.gl) sendBlock();
+  } finally { G3.loading = false; ask3D(); }
+}
+/** The save has no terrain. The ground is drawn just below the lowest parts of the factory. */
+function findGround() {
+  const z = []; for (const g of G3.groups) if (!g.way && !/^(BP_|Char_)/.test(g.cls)) for (let i = 0; i < g.count; i += 1 + (G3.count >> 15)) z.push(G3.values[(g.from + i) * 6 + 2]);
+  z.sort((a, b) => a - b); G3.ground = z.length ? z[Math.floor(z.length * 0.02)] - 1.2 : 0;
+}
+/** Starts where most of the factory is, seen from above and from a side. */
+function placeCamera() {
+  const l = [[], [], []]; for (const g of G3.groups) if (!g.way && !/^(BP_|Char_)/.test(g.cls)) for (let i = 0; i < g.count; i += 1 + (G3.count >> 15)) for (const k of [0, 1, 2]) l[k].push(G3.values[(g.from + i) * 6 + k]);
+  if (!l[0].length) return;
+  // the busiest square of 200 m, the middle of a scattered world may be empty
+  const cell = new Map(); let best = null, most = 0; l[0].forEach((x, i) => { const k = Math.floor(x / 200) + '|' + Math.floor(l[1][i] / 200), n = (cell.get(k) || 0) + 1; cell.set(k, n); if (n > most) { most = n; best = k; } });
+  const inside = l[0].map((x, i) => i).filter((i) => Math.floor(l[0][i] / 200) + '|' + Math.floor(l[1][i] / 200) === best), mid = (k) => inside.map((i) => l[k][i]).sort((a, b) => a - b)[inside.length >> 1];
+  G3.at = [mid(0), mid(1), mid(2)]; G3.far = 260; G3.placed = true;
+}
+
+/* ---- camera ---- */
+
+function camera() {
+  const W = G3.cv.width, H = G3.cv.height, cp = Math.cos(G3.pitch), front = [Math.cos(G3.yaw) * cp, Math.sin(G3.yaw) * cp, -Math.sin(G3.pitch)];
+  const right = [-Math.sin(G3.yaw), Math.cos(G3.yaw), 0], up = cross3(front, right); // the axes of the game are left-handed
+  G3.eye = sub3(G3.at, front.map((x) => x * G3.far));
+  const f = 1 / Math.tan(0.42), a = H / W, near = Math.max(0.2, G3.far * 0.02), end = 16000;
+  const r = right.map((x) => x * f * a), u = up.map((x) => x * f), A = (end + near) / (end - near), B = -2 * end * near / (end - near);
+  G3.front = front; G3.right = right; G3.up = up;
+  G3.view = new Float32Array([r[0], u[0], front[0] * A, front[0], r[1], u[1], front[1] * A, front[1], r[2], u[2], front[2] * A, front[2], 0, 0, B, 0]);
+}
+/** Place on the screen of a place in the world, or null behind the camera. */
+function onScreen(p) {
+  const d = sub3(p, G3.eye), v = G3.view, w = dot3(d, G3.front); if (w < 0.3) return null;
+  return [(1 + (v[0] * d[0] + v[4] * d[1] + v[8] * d[2]) / w) * G3.cv.width / 2, (1 - (v[1] * d[0] + v[5] * d[1] + v[9] * d[2]) / w) * G3.cv.height / 2, w];
+}
+
+/* ---- drawing ---- */
+
+const ask3D = () => { if (G3.on && G3.gl && !G3.asked) G3.asked = requestAnimationFrame(frame3D); };
+
+/** Where trains, vehicles, drones and players are now. They glide between two answers of the game. */
+function movingThings(now) {
+  const list = mapThings().filter((o) => o.live || o.client), seen = new Set(); let glide = false;
+  for (const o of list) {
+    const key = o.client ? 'p' + (o.client.key || o.client.id || o.client.name) : o.kind + (o.raw.ID || o.raw.Name || o.n), to = [o.x / 100, o.y / 100, (o.z || 0) / 100, (o.r || 0) * Math.PI / 180]; seen.add(key);
+    let m = G3.moving.get(key); if (!m) G3.moving.set(key, m = {from: to, to, at: now, now: to});
+    if (to.some((x, i) => Math.abs(x - m.to[i]) > 0.001)) { m.from = Math.hypot(to[0] - m.now[0], to[1] - m.now[1]) > 400 ? to : m.now; m.to = to; m.at = now; }
+    const k = Math.min(1, (now - m.at) / 4200); if (k < 1) glide = true;
+    const turn = ((m.to[3] - m.from[3] + 3 * Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    m.now = [0, 1, 2].map((i) => m.from[i] + (m.to[i] - m.from[i]) * k).concat(m.from[3] + turn * k); m.thing = o;
+  }
+  for (const k of G3.moving.keys()) if (!seen.has(k)) G3.moving.delete(k);
+  return glide;
+}
+
+function frame3D(now) {
+  G3.asked = 0; const gl = G3.gl, cv = G3.cv; if (!G3.on || !gl || !cv.width || gl.isContextLost() || !mapVisible()) { G3.last = 0; return; }
+  const dt = Math.min(0.1, G3.last ? (now - G3.last) / 1000 : 0.016); G3.last = now;
+  const flying = fly(dt), glide = movingThings(now);
+  if (G3.follow) { const m = G3.moving.get(G3.follow); if (m) G3.at = [m.now[0], m.now[1], m.now[2] + 1]; else G3.follow = null; }
+  camera();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(...SKY, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  drawGround(); drawParts(0); drawLabels();
+  if (flying || glide) ask3D(); else G3.last = 0;
+}
+const fogNow = () => 0.35 / Math.max(2500, G3.far * 3);
+function drawGround() {
+  const gl = G3.gl, {p, u} = G3.floor;
+  if (M.picture && G3.picture !== M.picture) {
+    if (G3.texture) gl.deleteTexture(G3.texture);
+    const most = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE)), c = document.createElement('canvas'), k = Math.min(1, most / Math.max(M.picture.width, M.picture.height)); c.width = Math.max(1, M.picture.width * k); c.height = Math.max(1, M.picture.height * k); c.getContext('2d').drawImage(M.picture, 0, 0, c.width, c.height);
+    G3.texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, G3.texture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    G3.picture = M.picture;
+  }
+  gl.useProgram(p); gl.bindVertexArray(G3.floorVao); gl.uniformMatrix4fv(u.view, false, G3.view); gl.uniform3fv(u.eye, G3.eye); gl.uniform3fv(u.sky, SKY); gl.uniform1f(u.fog, fogNow()); gl.uniform1f(u.height, G3.ground);
+  gl.uniform4f(u.box, WORLD.x0, WORLD.y0, WORLD.x1, WORLD.y1); gl.uniform1i(u.there, M.picture ? 1 : 0); gl.uniform1i(u.picture, 0); if (M.picture) gl.bindTexture(gl.TEXTURE_2D, G3.texture);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+/** mode 0 is the picture, 1 writes numbers of the parts instead of colours, to know what is under the mouse. */
+function drawParts(mode) {
+  const gl = G3.gl, {p, u} = G3.parts; gl.useProgram(p); gl.bindVertexArray(G3.vao);
+  gl.uniformMatrix4fv(u.view, false, G3.view); gl.uniform3fv(u.eye, G3.eye); gl.uniform3fv(u.sky, SKY); gl.uniform1f(u.fog, fogNow()); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
+  const lively = [...G3.moving.values()], hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
+  const draw = (shape, from, count, base) => {
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 24, from * 24); gl.vertexAttribPointer(3, 4, gl.SHORT, true, 24, from * 24 + 16);
+    gl.uniform1i(u.along, shape.along); gl.uniform1f(u.whole, shape.whole || 1); gl.uniform1i(u.base, base);
+    for (const s of shape.pieces) {
+      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode !== 2) gl.uniform3fv(u.colour, s[8] || (s[8] = rgb(s[7]))); gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
+      gl.drawArraysInstanced(gl.TRIANGLES, ...G3.forms[s[0]], count);
+    }
+  };
+  gl.bindBuffer(gl.ARRAY_BUFFER, G3.still);
+  for (const g of G3.groups) if (!hide.has(g.kind)) draw(g.shape, g.from, g.count, g.from + 1);
+  if (lively.length) {
+    const b = new ArrayBuffer(lively.length * 24), v = new DataView(b);
+    lively.forEach((m, i) => { const [x, y, z, r] = m.now; [x, y, z, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); v.setInt16(i * 24 + 20, Math.sin(r / 2) * 32767, true); v.setInt16(i * 24 + 22, Math.cos(r / 2) * 32767, true); });
+    gl.bindBuffer(gl.ARRAY_BUFFER, G3.lively); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW);
+    lively.forEach((m, i) => draw(shapeOf(MACHINES[(m.thing.c || '').replace(/_C$/, '')] ? m.thing.c : m.thing.kind === 'train' ? 'BP_Locomotive_C' : m.thing.kind === 'drone' ? 'BP_DroneTransport_C' : 'BP_Truck_C'), i, 1, (G3.count || 0) + 1 + i));
+  }
+  if (!mode && G3.pick) { // the chosen part shines through the others
+    const i = G3.pick, g = G3.groups.find((x) => i >= x.from && i < x.from + x.count);
+    if (g) { gl.bindBuffer(gl.ARRAY_BUFFER, G3.still); gl.uniform1i(u.mode, 2); gl.uniform1f(u.grow, 0.12); gl.uniform1f(u.alpha, 0.38); gl.uniform3f(u.colour, 1, 0.86, 0.35); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST); const s = g.shape; mode = 2; draw(s, i, 1, 0); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); }
+  }
+}
+function drawLabels() {
+  const cv = G3.over, k = devicePixelRatio || 1, ctx = cv.getContext('2d'); if (cv.width !== G3.cv.width || cv.height !== G3.cv.height) { cv.width = G3.cv.width; cv.height = G3.cv.height; }
+  ctx.clearRect(0, 0, cv.width, cv.height); ctx.textBaseline = 'middle';
+  const glide = new Map([...G3.moving.values()].map((m) => [m.thing.client || m.thing, m.now])), q = M.find ? plainText(M.find) : '', list = [], taken = [];
+  if (M.names || q) for (const o of mapThings()) {
+    const text = thingName(o), hit = q && plainText(text).includes(q), named = o.k === 'player' || o.k === 'station' || o.k === 'hub' || o.n; if (!hit && (!named || !M.names)) continue;
+    const n = glide.get(o.client || o), p = n ? n.slice(0, 3) : [o.x / 100, o.y / 100, (o.z || 0) / 100], high = o.k === 'player' ? 1.6 : o.k === 'station' ? 14 : o.k === 'vehicle' ? 6 : 5, s = onScreen([p[0], p[1], p[2] + high]);
+    if (s && (hit || s[2] < (o.k === 'player' ? 1e5 : o.k === 'station' ? 1500 : 450))) list.push([s, text, o, hit]);
+  }
+  list.sort((a, b) => (b[3] || 0) - (a[3] || 0) || (b[2].k === 'player') - (a[2].k === 'player') || a[0][2] - b[0][2]);
+  for (const [s, text, o, hit] of list.slice(0, 250)) {
+    ctx.font = `${o.k === 'player' ? 'bold ' : ''}${12 * k}px "Segoe UI",system-ui,sans-serif`; const w = ctx.measureText(text).width + 8 * k, b = [s[0] - w / 2, s[1] - 9 * k, w, 18 * k];
+    if (b[0] > cv.width || b[0] + w < 0 || b[1] > cv.height || b[1] < 0 || taken.some((c) => b[0] < c[0] + c[2] && c[0] < b[0] + b[2] && b[1] < c[1] + c[3] && c[1] < b[1] + b[3])) continue;
+    taken.push(b); ctx.fillStyle = hit ? 'rgba(120,70,10,.9)' : 'rgba(17,22,27,.8)'; ctx.fillRect(...b); ctx.fillStyle = o.k === 'player' ? '#ffb27a' : '#e9eef2'; ctx.fillText(text, b[0] + 4 * k, s[1]);
+  }
+}
+
+/* ---- choosing ---- */
+
+/** What is under a place of the canvas: {thing, at, index} or null. */
+function pick3D(px, py) {
+  const gl = G3.gl, W = G3.cv.width, H = G3.cv.height; if (!gl || gl.isContextLost()) return null;
+  if (!G3.target || G3.target.W !== W || G3.target.H !== H) {
+    if (G3.target) { gl.deleteFramebuffer(G3.target.f); gl.deleteTexture(G3.target.c); gl.deleteRenderbuffer(G3.target.d); }
+    const f = gl.createFramebuffer(), c = gl.createTexture(), d = gl.createRenderbuffer(); G3.target = {f, c, d, W, H};
+    gl.bindTexture(gl.TEXTURE_2D, c); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, H); gl.bindRenderbuffer(gl.RENDERBUFFER, d); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, W, H);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, c, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
+  }
+  const x = Math.round(px), y = Math.round(H - py), R = 3, box = [Math.max(0, x - R), Math.max(0, y - R), 2 * R + 1, 2 * R + 1], b = new Uint8Array(box[2] * box[3] * 4);
+  camera(); gl.bindFramebuffer(gl.FRAMEBUFFER, G3.target.f); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...box); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  drawParts(1); gl.readPixels(...box, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  let id = 0, far = 99; for (let i = 0; i < b.length; i += 4) { const n = b[i] | b[i + 1] << 8 | b[i + 2] << 16, d = Math.hypot(i / 4 % box[2] - R, Math.floor(i / 4 / box[2]) - R); if (n && d < far) { id = n; far = d; } }
+  if (!id) return null;
+  if (id > G3.count) { const m = [...G3.moving.values()][id - G3.count - 1]; return m && {thing: m.thing, at: m.now, index: null}; }
+  const i = id - 1, g = G3.groups.find((o) => i >= o.from && i < o.from + o.count), at = [...G3.values.subarray(i * 6, i * 6 + 3)];
+  const known = !g.way && (M.data.named || []).find((o) => o.c === g.cls && Math.abs(o.x / 100 - at[0]) < 0.03 && Math.abs(o.y / 100 - at[1]) < 0.03 && Math.abs(o.z / 100 - at[2]) < 0.03);
+  return {thing: known || {k: g.kind, c: g.cls, x: at[0] * 100, y: at[1] * 100, z: at[2] * 100}, at, index: i};
+}
+/** The place on the ground under the mouse. */
+function groundAt(px, py) {
+  camera(); const f = Math.tan(0.42), x = (px / G3.cv.width * 2 - 1) * f * G3.cv.width / G3.cv.height, y = (1 - py / G3.cv.height * 2) * f, d = [0, 1, 2].map((i) => G3.front[i] + G3.right[i] * x + G3.up[i] * y), k = (G3.ground - G3.eye[2]) / d[2];
+  return k > 0 && k < 9000 ? [G3.eye[0] + d[0] * k, G3.eye[1] + d[1] * k, G3.ground] : null;
+}
+
+/* ---- moving around ---- */
+
+function moveBy(side, forward, up) {
+  G3.follow = null; const c = Math.cos(G3.yaw), s = Math.sin(G3.yaw);
+  G3.at = [Math.max(WORLD.x0, Math.min(WORLD.x1, G3.at[0] + c * forward - s * side)), Math.max(WORLD.y0, Math.min(WORLD.y1, G3.at[1] + s * forward + c * side)), Math.max(-2000, Math.min(4000, G3.at[2] + up))];
+}
+function fly(dt) {
+  if (!G3.keys.size) return false;
+  const on = (...l) => l.some((k) => G3.keys.has(k)) ? 1 : 0, v = Math.max(8, G3.far * 0.9) * (on('ShiftLeft', 'ShiftRight') ? 3 : 1) * dt, side = on('KeyD') - on('KeyA'), way = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown'), up = on('KeyE') - on('KeyQ'), turn = on('ArrowRight') - on('ArrowLeft');
+  G3.yaw += turn * dt * 1.4; if (side || way || up) moveBy(side * v, way * v, up * v); return true;
+}
+function zoom3D(f) { G3.far = Math.max(3, Math.min(6000, G3.far / f)); ask3D(); }
+function look3D(x, y, z) { G3.follow = null; G3.at = [x, y, z === undefined ? G3.at[2] : z]; G3.far = Math.min(G3.far, 90); G3.placed = true; ask3D(); }
+
+function set3D(on) {
+  G3.on = on; try { localStorage.setItem('map-3d', on ? '1' : '0'); } catch (e) { /* optional */ }
+  if (on && G3.cv && !G3.gl) {
+    let ok = false; try { ok = startGL(); } catch (e) { console.error(e); }
+    if (!ok) { G3.on = on = false; G3.gl = null; toast(t('d3_none'), true); }
+  }
+  if (M.box) M.box.classList.toggle('three', on);
+  if (G3.cv && $('live-bar') && $('live-bar').contains(document.activeElement)) (on ? G3.cv : M.cv).focus({preventScroll: true}); // or the bar would not be drawn again
+  mapInfo(null); drawLiveBar(); if (on) loadScene().catch(report); ask3D(); repaintMap();
+}
+function mount3D(box) {
+  const cv = G3.cv = h('canvas', {class: 'gl', tabindex: '0', 'aria-label': t('d3')}), over = G3.over = h('canvas', {class: 'gl names', 'aria-hidden': 'true'});
+  box.prepend(cv, over);
+  const point = (e) => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+  const ptr = new Map(); let moved = 0, gap = 0, mid = null, slide = false;
+  cv.addEventListener('pointerdown', (e) => { cv.focus({preventScroll: true}); cv.setPointerCapture(e.pointerId); if (!ptr.size) { moved = 0; slide = e.button !== 0 || e.shiftKey; } ptr.set(e.pointerId, point(e)); box.classList.add('drag'); });
+  cv.addEventListener('pointermove', (e) => {
+    const old = ptr.get(e.pointerId); if (!old) return; const p = point(e), dx = p[0] - old[0], dy = p[1] - old[1], step = 1.1 * G3.far / cv.height; ptr.set(e.pointerId, p); moved += Math.abs(dx) + Math.abs(dy);
+    if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (gap) { zoom3D(d / gap); moveBy(-(m[0] - mid[0]) * step, (m[1] - mid[1]) * step, 0); } gap = d; mid = m; }
+    else if (slide) moveBy(-dx * step, dy * step / Math.max(0.35, Math.sin(Math.abs(G3.pitch))), 0);
+    else { const k = 0.0045 / (devicePixelRatio || 1); G3.yaw += dx * k; G3.pitch = Math.max(-0.5, Math.min(1.55, G3.pitch + dy * k)); }
+    ask3D();
+  });
+  const choose = (p) => { const o = pick3D(...p); G3.pick = o ? o.index : null; mapInfo(o ? o.thing : null); ask3D(); return o; };
+  const up = (e) => { const had = ptr.delete(e.pointerId); gap = 0; if (ptr.size) return; box.classList.remove('drag'); if (had && e.type === 'pointerup' && moved < 6) { const p = point(e), o = choose(p); if (e.button === 2) menu(e, p, o); } };
+  const menu = (e, p, o) => {
+    const at = o ? o.at : groundAt(...p); if (!at) return; const m = o && o.index === null && [...G3.moving].find(([, x]) => x.thing === o.thing), items = mapItems(o && o.thing, at[0], at[1]);
+    popup({clientX: e.clientX, clientY: e.clientY}, [items[0], [t('d3_look'), () => look3D(...at)], m ? [t('d3_follow'), () => { G3.follow = m[0]; G3.far = Math.min(G3.far, 25); ask3D(); }] : false, ...items.slice(1)]);
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('contextmenu', (e) => { if (!e.shiftKey) e.preventDefault(); });
+  cv.addEventListener('dblclick', (e) => { const p = point(e), o = pick3D(...p), at = o ? o.at : groundAt(...p); if (at) look3D(...at); });
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); zoom3D(Math.exp(-Math.max(-200, Math.min(200, e.deltaY * (e.deltaMode ? 40 : 1))) / 450)); }, {passive: false});
+  const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+  cv.addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; if (KEYS.includes(e.code)) { e.preventDefault(); G3.keys.add(e.code); ask3D(); } else if (e.key === '+' || e.key === '=') zoom3D(1.4); else if (e.key === '-') zoom3D(1 / 1.4); else if (e.key === 'Escape') { G3.pick = null; G3.follow = null; mapInfo(null); ask3D(); } });
+  cv.addEventListener('keyup', (e) => G3.keys.delete(e.code)); cv.addEventListener('blur', () => G3.keys.clear());
+  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); G3.texture = null; });
+  cv.addEventListener('webglcontextrestored', () => { try { startGL(); } catch (e) { console.error(e); } ask3D(); });
+  if (G3.on) set3D(true);
+}

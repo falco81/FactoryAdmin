@@ -502,7 +502,7 @@ const players = {
 };
 /** The tag of a role in front of a name. */
 const nameTag = (tag) => (tag ? h('span', {class: 'name-tag'}, tag + ' ') : null);
-const playerItems = (c) => [c.name, [t('write'), () => players.write(c), '', !S.game.script], c.placed ? [t('show_on_map'), () => showOnMap(c.x, c.y)] : false,
+const playerItems = (c) => [c.name, [t('write'), () => players.write(c), '', !S.game.script], c.placed ? [t('show_on_map'), () => showOnMap(c.x, c.y, c.z)] : false,
   c.key ? [t('pl_open'), () => pickPerson(c.key)] : false, c.account ? [t('copy_account'), () => copyText(c.account)] : false, c.ip ? [t('copy_address'), () => copyText(c.ip)] : false, null, [t('kick'), () => players.kick(c), 'bad', !c.ip], [t('ban'), () => players.ban(c), 'bad', !c.ip]];
 
 /* ---- chat ---- */
@@ -541,6 +541,7 @@ PAGES.chat = () => [header(t('chat')), offlineNote(), scriptNote('chat_needs_mod
 function drawLiveBar() {
   const bar = $('live-bar'); if (!bar || bar.contains(document.activeElement)) return;
   bar.replaceChildren(h('h2', {}, t('live')), h('span', {class: 'soft grow', id: 'map-state'}, mapState()), mapFindBox(),
+    button(G3.on ? t('d2') : t('d3'), () => set3D(!G3.on), 'small' + (G3.on ? '' : ' go'), {title: t('d3_help')}),
     button([icon('layers'), h('span', {}, t('map_layers'))], (e) => mapLayers(e), 'small with-icon', {'aria-haspopup': 'true'}),
     button([icon('admins'), h('span', {}, t('pn_title'))], togglePanel, 'small with-icon ' + (S.over ? '' : 'go'), {title: 'Alt+Q', 'aria-pressed': String(!!S.over)}), S.game.script ? button(t('live_message'), act(liveMessage), 'small') : '', button(t('map_refresh'), act(refreshMap), 'small', {disabled: !S.game.running}), button(t('fullscreen'), toggleFull, 'small'));
   if (S.over) sizePanel();
