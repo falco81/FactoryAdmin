@@ -76,6 +76,7 @@ type Client struct {
 	HP      float64   `json:"hp"`
 	Dead    bool      `json:"dead"`
 	Speed   float64   `json:"speed"`
+	Tag     string    `json:"tag"` // of the role
 }
 
 // Snapshot is everything the browser gets with every change.
@@ -103,7 +104,9 @@ type Game struct {
 	token   string
 	frmAuth string
 	frmPort string
+	frmLast string // why live data do not work
 	liveMod func() string
+	tagOf   func(key string) string
 	loading loading
 	sent    []string // own messages that come back in the chat of the game
 	lastMsg float64
@@ -125,8 +128,14 @@ func newGame(cfg *Config, hub *Hub) *Game {
 
 func (g *Game) snapshot() Snapshot {
 	g.mu.RLock()
-	defer g.mu.RUnlock()
-	return Snapshot{g.info, slices.Clone(g.clients)}
+	s := Snapshot{g.info, slices.Clone(g.clients)}
+	g.mu.RUnlock()
+	if g.tagOf != nil {
+		for i := range s.Clients {
+			s.Clients[i].Tag = g.tagOf(s.Clients[i].Key)
+		}
+	}
+	return s
 }
 
 func (g *Game) connected() bool { g.mu.RLock(); defer g.mu.RUnlock(); return g.info.Connected }
@@ -238,23 +247,33 @@ func (g *Game) frm(ctx context.Context, endpoint string, data, out any) error {
 	g.mu.RLock()
 	key := g.frmAuth
 	g.mu.RUnlock()
-	ask := func(key string) error {
-		res, err := g.request(ctx, "application/json", bytes.NewReader(b), true, key)
+	ask := func(header ...string) error {
+		res, err := g.request(ctx, "application/json", bytes.NewReader(b), true, header...)
 		if err != nil {
 			return err
 		}
 		return decodeAnswer(res, out)
 	}
-	err = ask(key)
-	if data == nil || !refused(err) {
+	if data == nil { // reading is open to everybody, so no header that the game could dislike
+		err = ask()
+		var no *apiError
+		if errors.As(err, &no) && g.frmWeb(ctx, endpoint, "", nil, out) == nil {
+			return nil
+		}
+		return err
+	}
+	if key != "" {
+		err = ask(key)
+	} else {
+		err = ask()
+	}
+	if !refused(err) {
 		return err
 	}
 	// Changes need the token. Version 1.5.6 of the mod never tells it to the part behind the port of the
 	// game, which then compares the header with an empty text.
-	if key != "" {
-		if err = ask(""); !refused(err) {
-			return err
-		}
+	if err = ask(""); err == nil {
+		return nil
 	}
 	return g.frmWeb(ctx, endpoint, key, data, out)
 }
@@ -268,9 +287,13 @@ func refused(err error) bool {
 
 // frmWeb asks the web server of the mod, which is there only when it is switched on in its settings.
 func (g *Game) frmWeb(ctx context.Context, endpoint, key string, data, out any) error {
-	b, err := json.Marshal(data)
-	if err != nil {
-		return err
+	method, body := http.MethodGet, io.Reader(nil)
+	if data != nil {
+		b, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		method, body = http.MethodPost, bytes.NewReader(b)
 	}
 	g.mu.RLock()
 	port := cmp.Or(g.frmPort, "8080")
@@ -279,12 +302,14 @@ func (g *Game) frmWeb(ctx context.Context, endpoint, key string, data, out any) 
 	if err != nil {
 		return err
 	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+net.JoinHostPort(host, port)+"/"+endpoint, bytes.NewReader(b))
+	r, err := http.NewRequestWithContext(ctx, method, "http://"+net.JoinHostPort(host, port)+"/"+endpoint, body)
 	if err != nil {
 		return err
 	}
 	r.Header.Set("Content-Type", "application/json")
-	r.Header[frmHeader] = []string{key}
+	if key != "" {
+		r.Header[frmHeader] = []string{key}
+	}
 	res, err := g.web.Do(r)
 	if err != nil {
 		return codeError("live_locked")
@@ -579,6 +604,15 @@ func (g *Game) frmSettings() {
 }
 
 // probe finds out whether Ficsit Remote Monitoring answers.
+// frmTold keeps the last answer that was not usable. It tells whether it is a new one.
+func (g *Game) frmTold(err error) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	was := g.frmLast
+	g.frmLast = err.Error()
+	return was != g.frmLast
+}
+
 func (g *Game) probe(ctx context.Context, old GameInfo) bool {
 	g.frmSettings()
 	var players []struct {
@@ -591,7 +625,19 @@ func (g *Game) probe(ctx context.Context, old GameInfo) bool {
 	}
 	if err := g.frm(ctx, "getPlayer", nil, &players); err != nil {
 		var no *apiError
-		return old.Script && !errors.As(err, &no) // a slow answer is not a missing mod
+		var syntax *json.SyntaxError
+		var kind *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syntax), errors.As(err, &kind): // it answers, only not as expected
+			if g.frmTold(err) {
+				log.Printf("live data: places of players cannot be read: %v", err)
+			}
+			return true
+		case errors.As(err, &no), !old.Script:
+			g.frmTold(err)
+			return false
+		}
+		return true // a slow answer is not a missing mod
 	}
 	g.mu.Lock()
 	changed := false

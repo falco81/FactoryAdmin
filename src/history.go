@@ -504,7 +504,7 @@ func (s *server) getHistoryPlayers(w http.ResponseWriter, r *http.Request, _ *Ad
 	}
 	var lines, visits int64
 	s.db.db.QueryRow(`SELECT (SELECT COUNT(*) FROM chat),(SELECT COUNT(*) FROM visits)`).Scan(&lines, &visits)
-	reply(w, map[string]any{"players": list, "days": s.db.historyDays(), "lines": lines, "visits": visits, "blocks": s.blocks.list(false)})
+	reply(w, map[string]any{"players": list, "days": s.db.historyDays(), "lines": lines, "visits": visits, "blocks": s.blocks.list(false), "tags": s.badges.all()})
 }
 
 func (s *server) getHistoryPlayer(w http.ResponseWriter, r *http.Request, _ *Admin) {

@@ -7,7 +7,7 @@ const UPDATE_STEPS = {
 const INSTALL_STEPS = [['start', 'upd_start'], ['install', 'gin_files'], ['start_game', 'gin_start']];
 const firstTime = (kind, j) => kind === 'game' && (!j.from || j.from === '0'); // the first installation has no version before it
 const PRODUCT = {app: 'FactoryAdmin', game: 'gup_server'};
-const productOf = (kind) => (kind === 'game' ? S.update.game : kind === 'mods' ? S.update.mods : S.update);
+const productOf = (kind) => (kind === 'game' ? S.update.game : kind === 'mods' || kind === 'catalogue' ? S.update[kind] : S.update);
 const modUpdatesFound = () => { const f = S.update && S.update.mods.found; return (f && f.mods) || []; };
 const updateRunning = (kind) => !!(S.update && productOf(kind).job && !['done', 'failed'].includes(productOf(kind).job.state));
 const foundIn = (p) => (p.found && (p.found.releases || p.found.games)) || [];
@@ -15,7 +15,7 @@ const foundIn = (p) => (p.found && (p.found.releases || p.found.games)) || [];
 const updatesFound = () => (S.update ? foundIn(S.update).length + foundIn(S.update.game).filter((r) => r.version === S.update.game.branch).length : 0);
 let updateTimer = null;
 async function loadUpdate() {
-  S.update = await api('update');
+  [S.update] = await Promise.all([api('update'), S.view === 'updates' ? loadModInfo() : null]);
   if (S.drafts.updateUrl === undefined) S.drafts.updateUrl = S.update.url;
   refreshTop(); watchUpdate();
 }
@@ -92,7 +92,7 @@ function product(kind) {
 }
 /** When to look for new versions. Every change is saved at once. */
 function planRow(kind) {
-  const plan = {...productOf(kind).plan}, label = kind === 'game' ? t(PRODUCT.game) : kind === 'mods' ? t('mods') : PRODUCT.app;
+  const plan = {...productOf(kind).plan}, label = kind === 'game' ? t(PRODUCT.game) : kind === 'mods' ? t('mods') : kind === 'catalogue' ? t('inf_plan') : PRODUCT.app;
   const save = (change) => act(async () => { Object.assign(plan, change); await api('update', {action: 'plan', kind, plan: {every: plan.every, day: plan.day, time: plan.time}}); await loadUpdate(); drawView(); }, 'saved')();
   const pick = (name, value, options, set) => h('select', {'aria-label': `${label}: ${name}`, 'data-focus': `plan-${kind}-${name}`, onchange: (e) => save(set(e.target.value))}, options.map(([v, text]) => h('option', {value: v, selected: String(v) === String(value)}, text)));
   const weekday = (d) => new Date(Date.UTC(2023, 0, 1 + d)).toLocaleDateString(locale(), {weekday: 'long', timeZone: 'UTC'});
@@ -110,7 +110,7 @@ PAGES.updates = () => {
     h('div', {class: 'soft'}, t('upd_url_help')),
     h('div', {class: 'row'}, h('button', {class: 'btn go', disabled: busy}, t('save')), u.url === u.default ? null : button(t('upd_default'), act(() => saveUpdateUrl(u.default)), '', {disabled: busy})));
   return [header(t('updates')),
-    h('div', {class: 'stack'}, product('app'), S.update.game.missing || updateRunning('game') && firstTime('game', S.update.game.job) ? missingGame() : product('game'),
+    h('div', {class: 'stack'}, product('app'), S.update.game.missing || updateRunning('game') && firstTime('game', S.update.game.job) ? missingGame() : product('game'), infoPanel(),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('plan_title'))), h('div', {class: 'pad stack', style: {gap: '12px'}}, h('div', {class: 'soft'}, t('plan_help')), planRow('app'), planRow('game'), planRow('mods'), h('div', {class: 'soft hint'}, t('plan_zone', u.now, u.zone)))),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('upd_source'))), form))];
 };

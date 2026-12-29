@@ -18,6 +18,7 @@ type ChatMessage struct {
 	Kind   string    `json:"kind"`
 	Author string    `json:"author"`
 	Text   string    `json:"text"`
+	Tag    string    `json:"tag,omitempty"` // of the role of the author now
 
 	client uint32 // the player who wrote it, only known while it is new
 	visit  int64
@@ -260,7 +261,7 @@ func (s *store) chat(before int64, limit int) ([]ChatMessage, error) {
 	if before <= 0 {
 		before = 1 << 62
 	}
-	rows, err := s.db.Query(`SELECT id,time,kind,author,text FROM chat WHERE id<? ORDER BY id DESC LIMIT ?`, before, limit)
+	rows, err := s.db.Query(`SELECT id,time,kind,author,text,visit FROM chat WHERE id<? ORDER BY id DESC LIMIT ?`, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +269,7 @@ func (s *store) chat(before int64, limit int) ([]ChatMessage, error) {
 	out := []ChatMessage{}
 	for rows.Next() {
 		var m ChatMessage
-		if err := rows.Scan(&m.ID, &m.Time, &m.Kind, &m.Author, &m.Text); err != nil {
+		if err := rows.Scan(&m.ID, &m.Time, &m.Kind, &m.Author, &m.Text, &m.visit); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

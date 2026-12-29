@@ -166,6 +166,7 @@ func (s *server) watchUpdates(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
+		s.catalogue.planned(time.Now())
 		for _, kind := range []string{"app", "game", "mods"} {
 			before := s.lastCheck(ctx, kind)
 			if !s.db.plan(kind).due(time.Now(), before) {

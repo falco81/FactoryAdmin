@@ -363,10 +363,15 @@ function offlineNote() {
   return row(t('offline_help') + (g.error ? ` (${g.error})` : ''));
 }
 /** What needs the mod with live data says so in its place. */
+/** Everything that helps to find out why the mod does not answer. */
+async function liveReason() {
+  const r = await api('mods/live'), text = [`FactoryAdmin ${S.me.version}, Satisfactory ${S.game.version || '?'}`, `Ficsit Remote Monitoring: ${r.place || '?'}`, `${t('live_answer')}: ${r.answer || '–'}`, '', ...(r.lines.length ? r.lines : [t('live_no_lines')])].join('\n');
+  sheet((close) => [t('live_why_title'), h('div', {class: 'stack', style: {gap: '12px'}}, h('p', {class: 'soft'}, t('live_why_help')), h('pre', {class: 'log-tail', tabindex: '0'}, text)), [button(t('close'), close), button(t('copy'), act(() => copyText(text)), 'go')]]);
+}
 function scriptNote(text) {
   const g = S.game;
   if (!g.connected || !g.running || g.script) return null;
-  if (g.liveMod) return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t('live_mod_' + g.liveMod)), button(t('restart'), act(() => service('restart')), 'go', {disabled: S.busy, 'data-focus': 'mod-again'}));
+  if (g.liveMod) return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t('live_mod_' + g.liveMod)), g.liveMod === 'silent' ? button(t('live_why'), act(liveReason), '', {'data-focus': 'mod-why'}) : null, button(t('restart'), act(() => service('restart')), 'go', {disabled: S.busy, 'data-focus': 'mod-again'}));
   return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t(text || 'live_mod_help')), button(t('live_mod_on'), act(liveModOn), 'go', {'data-focus': 'mod-on'}));
 }
 async function liveModOn() {
@@ -449,7 +454,7 @@ PAGES.overview = () => {
         g.missing ? null : h('div', {class: 'row'}, up ? [button(t('restart'), act(() => service('restart')), '', {disabled: S.busy, 'data-focus': 'restart'}), button(t('stop'), act(() => service('stop')), 'bad', {disabled: S.busy, 'data-focus': 'stop'})] : button(t('start'), act(() => service('start')), 'go', {disabled: S.busy || !S.service})),
         g.connected && g.running ? h('div', {class: 'row'}, saveButton()) : null)),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('connection'))), h('dl', {class: 'pad secrets'}, [['server_name', g.server || '–', renameServer], ['client_secret', '', () => changeSecret('client', 'client_secret')], ['admin_secret', '', () => changeSecret('admin', 'admin_secret')]].map(([l, v, fn]) => [h('dt', {}, t(l)), h('dd', {}, h('span', {class: 'hidden-value'}, v), button(t('change'), act(fn), 'small', {disabled: !g.connected, 'data-focus': 'chg-' + l}))]))),
-      h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('players'))), S.clients.length ? h('div', {class: 'pad stack', style: {gap: '8px'}}, S.clients.map((c) => h('div', {class: 'row', oncontextmenu: contextMenu(() => playerItems(c))}, h('b', {class: 'grow'}, c.name), h('span', {class: 'soft'}, c.since ? ago(c.since) : ''), more(() => playerItems(c), 'pm' + c.id)))) : h('div', {class: 'empty'}, t('no_players')))))];
+      h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('players'))), S.clients.length ? h('div', {class: 'pad stack', style: {gap: '8px'}}, S.clients.map((c) => h('div', {class: 'row', oncontextmenu: contextMenu(() => playerItems(c))}, h('b', {class: 'grow'}, nameTag(c.tag), c.name), h('span', {class: 'soft'}, c.since ? ago(c.since) : ''), more(() => playerItems(c), 'pm' + c.id)))) : h('div', {class: 'empty'}, t('no_players')))))];
 };
 
 function lineChart(pts, fmt) {
@@ -492,6 +497,8 @@ const players = {
   async kick(c) { const r = await ask({title: t('kick_title', c.name), help: t('kick_help'), ok: t('kick'), bad: true, fields: reasonField()}); if (r) { await api('action', {action: 'kick', client: c.id, text: r.text}); toast(t('kicked')); } },
   async ban(c) { const r = await ask({title: t('ban_title', c.name), help: t('ban_help', c.ip), ok: t('ban'), bad: true, fields: [reasonField(), daysField()]}); if (r) { await api('action', {action: 'ban', client: c.id, text: r.text, days: +r.days}); toast(t('banned')); loadView().catch(report); } }
 };
+/** The tag of a role in front of a name. */
+const nameTag = (tag) => (tag ? h('span', {class: 'name-tag'}, tag + ' ') : null);
 const playerItems = (c) => [c.name, [t('write'), () => players.write(c), '', !S.game.script], c.placed ? [t('show_on_map'), () => showOnMap(c.x, c.y)] : false,
   c.key ? [t('pl_open'), () => pickPerson(c.key)] : false, c.account ? [t('copy_account'), () => copyText(c.account)] : false, c.ip ? [t('copy_address'), () => copyText(c.ip)] : false, null, [t('kick'), () => players.kick(c), 'bad', !c.ip], [t('ban'), () => players.ban(c), 'bad', !c.ip]];
 
@@ -512,7 +519,7 @@ function chatLine(m) {
   const today = new Date(m.time).toDateString() === new Date().toDateString();
   const who = S.clients.find((c) => c.name === m.author);
   return h('div', {oncontextmenu: contextMenu(() => (who ? [...playerItems(who), null] : [m.author || t('pl_server')]).concat([[t('copy_message'), () => copyText(m.text)]])), class: 'msg' + (event ? ' event' : told ? ' told' : '') + (m.kind.startsWith('rule_') || ['fuse', 'derailed'].includes(m.kind) ? ' trouble' : '') + (m.kind === 'admin' ? ' mine' : '')}, h('time', {}, today ? clock(m.time) : when(m.time)),
-    h('span', {}, h('b', {}, m.author || t('pl_server')), ' ', event ? eventText(m) : m.text));
+    h('span', {}, h('b', {}, nameTag(m.tag), m.author || t('pl_server')), ' ', event ? eventText(m) : m.text));
 }
 function appendChat(m) { const b = $('chat-lines'); if (!b) return; const e = b.querySelector('.empty'); if (e) e.remove(); const end = b.scrollTop + b.clientHeight > b.scrollHeight - 40; b.append(chatLine(m)); if (end) b.scrollTop = b.scrollHeight; }
 const chatBox = () => {

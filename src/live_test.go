@@ -59,7 +59,7 @@ func TestModPlaces(t *testing.T) {
 
 // TestLiveCommands plays both sides of version 1.5.6 of the mod.
 func TestLiveCommands(t *testing.T) {
-	expected, web := "", true
+	expected, web, players := "", true, `[]`
 	answer := func(w http.ResponseWriter, r *http.Request, key string) {
 		h, there := r.Header[http.CanonicalHeaderKey(frmHeader)]
 		if !there || h[0] != key {
@@ -73,7 +73,10 @@ func TestLiveCommands(t *testing.T) {
 		var in struct{ Data json.RawMessage }
 		json.NewDecoder(r.Body).Decode(&in)
 		if in.Data == nil {
-			io.WriteString(w, `[]`)
+			if _, there := r.Header[http.CanonicalHeaderKey(frmHeader)]; there {
+				t.Error("reading must not send the header")
+			}
+			io.WriteString(w, players)
 			return
 		}
 		answer(w, r, expected)
@@ -95,6 +98,14 @@ func TestLiveCommands(t *testing.T) {
 	g := newGame(&Config{GameDir: dir, GameAddr: strings.TrimPrefix(game.URL, "https://")}, newHub())
 	if !g.probe(context.Background(), GameInfo{}) || g.frmAuth != "SeCret123" {
 		t.Fatal("probe", g.frmAuth)
+	}
+	players = `[{"Name":"","Online":false,"PlayerHP":nan}]` // what the mod writes is not always valid
+	if !g.probe(context.Background(), GameInfo{}) {
+		t.Error("an answer that cannot be read is an answer")
+	}
+	players = `{"errorCode":"function_not_found","errorMessage":"x"}`
+	if g.probe(context.Background(), GameInfo{Script: true}) || !strings.Contains(g.frmLast, "function_not_found") {
+		t.Error("a missing mod", g.frmLast)
 	}
 	g.info.Script = true
 	for _, key := range []string{"SeCret123", "", "unknown"} {

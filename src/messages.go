@@ -541,9 +541,9 @@ func isLetter(r rune) bool { return r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
 func (m *messages) chat(c ChatMessage) {
 	switch c.Kind {
 	case "chat":
-		m.fire(happened{event: "chat_word", text: c.Text, vars: map[string]string{"player": c.Author}})
+		m.fire(happened{event: "chat_word", text: c.Text, vars: map[string]string{"player": m.srv.speaker(c)}})
 	case "leave":
-		m.fire(happened{event: "player_left", vars: map[string]string{"player": c.Author}})
+		m.fire(happened{event: "player_left", vars: map[string]string{"player": m.srv.speaker(c)}})
 	case "join":
 		n := 0
 		m.srv.db.db.QueryRow(`SELECT COUNT(*) FROM visits WHERE pubkey=(SELECT pubkey FROM visits WHERE id=?)`, c.visit).Scan(&n)
@@ -551,7 +551,7 @@ func (m *messages) chat(c ChatMessage) {
 		if n == 1 {
 			event = "player_first"
 		}
-		m.fire(happened{event: event, vars: map[string]string{"player": c.Author}})
+		m.fire(happened{event: event, vars: map[string]string{"player": m.srv.speaker(c)}})
 	}
 }
 

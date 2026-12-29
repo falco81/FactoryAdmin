@@ -1,5 +1,19 @@
 # Changes
 
+## 1.1.0 (2026-12-29)
+
+* The catalogue of mods has categories with numbers, the best known mods first, filtering by tags, ordering and pictures,
+  like the one in OpenTTDAdmin. Details of a mod show its picture, facts, description and versions
+* The whole catalogue is kept on the server, so it opens quickly and works while ficsit.app does not
+* Updates: information and pictures of mods are refreshed by a button with a progress bar, or by a plan
+* Roles have tags such as [Admin] or [VIP]. They are shown in front of names in messages of the server and in the web
+  interface. The game does not let a server rename players. A player whose own name begins with a tag gets it removed there
+* Live data: reading no longer sends an empty header of the mod, uses the web server of the mod when the port of the game does
+  not know it, and works when an answer about players cannot be read. When the mod is silent, **Show the reason** shows the
+  answer of the game and lines about the mod from its log
+* Versions of a mod are listed from the newest one
+* Installed mods show their pictures and categories
+
 ## 1.0.3 (2026-12-29)
 
 * Live data turn on again. Ficsit Remote Monitoring 1.5 has to be in `Mods/GameFeatures`, but FactoryAdmin put it right into

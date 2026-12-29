@@ -66,7 +66,7 @@ function wakeMap() {
 
 const mapThings = () => {
   const named = (M.data && M.data.named || []).filter((o) => !(M.liveAt && o.k === 'vehicle') && !(S.clients.some((c) => c.placed) && o.k === 'player'));
-  const people = S.clients.filter((c) => c.placed).map((c) => ({k: 'player', c: 'Char_Player', n: c.name, x: c.x, y: c.y, z: c.z, client: c}));
+  const people = S.clients.filter((c) => c.placed).map((c) => ({k: 'player', c: 'Char_Player', n: (c.tag ? c.tag + ' ' : '') + c.name, x: c.x, y: c.y, z: c.z, client: c}));
   return [...named, ...M.live, ...people].filter((o) => !M.off.has(o.k));
 };
 const thingName = (o) => o.n || niceName(o.c);

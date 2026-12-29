@@ -180,7 +180,7 @@ func newServer(cfg *Config, db *store) *server {
 	hub := newHub()
 	s := &server{cfg: cfg, db: db, hub: hub, limit: newThrottle(), gameUpdates: updates{game: true}}
 	s.backups = backups{srv: s, dir: backupState}
-	s.mods.srv, s.factory.srv, s.blocks.srv = s, s, s
+	s.mods.srv, s.catalogue.srv, s.factory.srv, s.blocks.srv = s, s, s, s
 	s.messages = messages{srv: s, turn: map[string]int{}, sent: map[string]time.Time{}}
 	s.rules = rules{srv: s, warned: map[string]*warning{}, spoke: map[string][]time.Time{}, strikes: map[string][]time.Time{}, still: map[uint32]*idle{}}
 	s.history = history{srv: s, here: map[uint32]*visit{}}
@@ -193,10 +193,11 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	defer quit()
 	s := newServer(cfg, db)
 	s.quit = quit
-	if err := errors.Join(s.messages.load(), s.rules.load(), s.loadRoles(), s.loadMeta()); err != nil {
+	if err := errors.Join(s.messages.load(), s.rules.load(), s.loadRoles(), s.loadBadges(), s.loadMeta()); err != nil {
 		return err
 	}
 	s.game.onChat = s.recordChat
+	s.game.tagOf = s.tagOf
 	s.game.onClient = func(c Client) { s.arrived(ctx, c) }
 	s.game.liveMod = s.mods.liveState
 	s.game.onReady = func() { s.applyManaged(ctx) }

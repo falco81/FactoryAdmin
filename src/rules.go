@@ -504,7 +504,7 @@ func (r *rules) offence(ctx context.Context, c Client, rule string, allowed, for
 	n := int64(w.Count)
 	r.mu.Unlock()
 	if n <= allowed {
-		r.say(ctx, fmt.Sprintf("%s, %s (%d/%d)", c.Name, en, n, allowed), fmt.Sprintf("%s, %s (%d/%d)", c.Name, cs, n, allowed))
+		r.say(ctx, fmt.Sprintf("%s, %s (%d/%d)", r.srv.named(c.Name, c.Key), en, n, allowed), fmt.Sprintf("%s, %s (%d/%d)", r.srv.named(c.Name, c.Key), cs, n, allowed))
 		r.srv.history.add("rule_warned", c, fmt.Sprintf("%s %d/%d", rule, n, allowed))
 		return
 	}
@@ -990,7 +990,7 @@ func (s *server) chatCommand(m ChatMessage) bool {
 	case cmd == "!online" || cmd == "!hraci":
 		names := []string{}
 		for _, c := range s.game.snapshot().Clients {
-			names = append(names, c.Name)
+			names = append(names, s.named(c.Name, c.Key))
 		}
 		t := strings.Join(names, ", ")
 		run = answer("Here now: "+t, "Teď tu jsou: "+t)
@@ -1073,7 +1073,7 @@ func (r *rules) startVote(ctx context.Context, rule string, who Client, name str
 			return
 		}
 		if c.ID == who.ID || r.exempt(c) || voiceOf(c) == voiceOf(who) {
-			r.say(ctx, "You cannot vote about "+c.Name+".", "O hráči "+c.Name+" hlasovat nejde.")
+			r.say(ctx, "You cannot vote about "+r.srv.named(c.Name, c.Key)+".", "O hráči "+r.srv.named(c.Name, c.Key)+" hlasovat nejde.")
 			return
 		}
 		b.target = c

@@ -132,7 +132,7 @@ func (s *server) runStaffCommand(ctx context.Context, who Client, cmd, rest stri
 		}
 		other := s.roleOf(c.Key)
 		if c.ID == who.ID || other == roleAdmin || other == roleModerator && role != roleAdmin {
-			return []string{"You may not do this to " + c.Name + "."}
+			return []string{"You may not do this to " + s.named(c.Name, c.Key) + "."}
 		}
 		kind, length := "kicked", kickLength
 		if cmd == "!ban" {

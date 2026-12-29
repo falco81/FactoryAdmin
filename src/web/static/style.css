@@ -565,3 +565,7 @@ summary.title{cursor:pointer;padding:12px 16px;display:flex;align-items:center;g
 .login .moving{animation:belt 1.6s linear infinite}@keyframes belt{to{stroke-dashoffset:-36}}@media (prefers-reduced-motion:reduce){.login .moving{animation:none}}
 #map-state{min-width:0;flex-basis:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cats.side{position:static;max-height:none}.cats button{overflow-wrap:anywhere}
+/* categories of mods */
+.k-production,.k-content{background:linear-gradient(#7a5a3c,#54402d)}.k-power{background:linear-gradient(#8a7430,#5f5023)}.k-logistics,.k-vehicles,.k-trains{background:linear-gradient(#3d6480,#2d4a60)}.k-building,.k-decoration{background:linear-gradient(#5c6a78,#424d58)}.k-world{background:linear-gradient(#4f7048,#395235)}.k-equipment,.k-cheats{background:linear-gradient(#774a4a,#553636)}.k-interface,.k-comfort{background:linear-gradient(#4a5a85,#354163)}.k-server,.k-library,.k-other{background:linear-gradient(#3a4650,#2b343d)}
+.mod-open:disabled{cursor:default}.name-tag{color:var(--act)}
+.detail-text>.seg{flex:none}

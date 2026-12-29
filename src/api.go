@@ -39,6 +39,8 @@ type server struct {
 	roles       roles
 	blocks      blocks
 	mods        mods
+	catalogue   modCatalogue
+	badges      badges
 	quit        func() // ends the service, systemd starts it again
 }
 
@@ -96,12 +98,12 @@ func (s *server) routes() http.Handler {
 		"GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap,
 		"GET /api/live": s.getLive, "GET /api/map/picture": s.getMapPicture, "PUT /api/map/picture": s.putMapPicture, "POST /api/map/picture": s.dropMapPicture,
 		"GET /api/blueprints": s.getBlueprints, "POST /api/blueprints": s.postBlueprint, "GET /api/blueprints/file": s.downloadBlueprint, "PUT /api/blueprints/file": s.uploadBlueprint,
-		"GET /api/mods": s.getMods, "POST /api/mods": s.postMods, "GET /api/mods/catalogue": s.getModCatalogue, "GET /api/mods/one": s.getMod,
+		"GET /api/mods": s.getMods, "POST /api/mods": s.postMods, "GET /api/mods/catalogue": s.getModCatalogue, "GET /api/mods/one": s.getMod, "GET /api/mods/live": s.getLiveReason, "GET /api/mods/information": s.getCatalogueState, "POST /api/mods/information": s.postCatalogueState,
 		"PUT /api/mods/file": s.uploadMod, "GET /api/mods/picture": s.getModPicture, "GET /api/mods/settings": s.getModSettings, "GET /api/mods/list": s.getModList,
 		"GET /api/messages": s.getMessages, "POST /api/messages": s.postMessages, "GET /api/rules": s.getRules, "POST /api/rules": s.postRules,
 		"GET /api/players": s.getHistoryPlayers, "GET /api/players/one": s.getHistoryPlayer, "GET /api/players/search": s.getHistorySearch,
 		"GET /api/players/record": s.getHistoryRecord, "GET /api/players/around": s.getHistoryAround, "GET /api/players/file": s.getHistoryFile,
-		"POST /api/players": s.postHistory, "POST /api/players/role": s.postRole,
+		"POST /api/players": s.postHistory, "POST /api/players/role": s.postRole, "POST /api/players/tag": s.postBadges,
 		"GET /api/admins": s.getAdmins, "POST /api/admins": s.postAdmin, "POST /api/profile": s.postProfile,
 		"GET /api/update": s.getUpdate, "POST /api/update": s.postUpdate,
 		"GET /api/backups": s.getBackups, "POST /api/backups": s.postBackups, "POST /api/backups/upload": s.uploadBackup, "GET /api/backups/file": s.downloadBackup,
@@ -140,6 +142,7 @@ func (s *server) recordChat(m ChatMessage) {
 	if err := s.db.addChat(&m); err != nil {
 		log.Printf("chat history: %v", err)
 	}
+	m.Tag = s.tagOf(s.db.visitor(m.visit))
 	s.hub.broadcast("chat", m)
 	s.messages.chat(m)
 	s.rules.chat(m)
@@ -439,6 +442,15 @@ func (s *server) getChat(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	if err != nil {
 		oops(w, err)
 		return
+	}
+	tags := map[int64]string{0: ""}
+	for i := range v {
+		tag, known := tags[v[i].visit]
+		if !known {
+			tag = s.tagOf(s.db.visitor(v[i].visit))
+			tags[v[i].visit] = tag
+		}
+		v[i].Tag = tag
 	}
 	reply(w, v)
 }

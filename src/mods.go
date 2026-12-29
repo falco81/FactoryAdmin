@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -30,7 +31,6 @@ import (
 // Therefore changes are prepared aside and put in place while the game is stopped.
 
 const (
-	catalogueAPI  = "https://api.ficsit.app"
 	modTarget     = "LinuxServer"
 	liveMod       = "FicsitRemoteMonitoring"
 	loaderMod     = "SML"
@@ -38,6 +38,10 @@ const (
 	maxModPackage = 2 << 30
 	modsOption    = "mods_wanted"
 )
+
+var catalogueAPI = "https://api.ficsit.app"
+
+var modStore = "/var/lib/FactoryAdmin/mods"
 
 // wanted is what the administrator has chosen. Needed libraries are found again with every change.
 type wantedMod struct {
@@ -96,7 +100,7 @@ var modReference = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{1,63}$`)
 func (m *mods) dir() string    { return filepath.Join(m.srv.cfg.GameDir, "FactoryGame/Mods") }
 func (m *mods) next() string   { return filepath.Join(m.srv.cfg.GameDir, ".FactoryAdmin/mods-next") }
 func (m *mods) old() string    { return filepath.Join(m.srv.cfg.GameDir, ".FactoryAdmin/mods-before") }
-func (m *mods) store() string  { return "/var/lib/FactoryAdmin/mods" }
+func (m *mods) store() string  { return modStore }
 func (m *mods) config() string { return filepath.Join(m.srv.cfg.GameDir, "FactoryGame/Configs") }
 
 func (m *mods) wanted() []wantedMod {
@@ -470,6 +474,12 @@ func modVersions(ctx context.Context, ref string) ([]modVersion, error) {
 	return a.Data, nil
 }
 
+func newestFirst(a, b modVersion) int {
+	x, _, _ := parseSemver(a.Version)
+	y, _, _ := parseSemver(b.Version)
+	return y.cmp(x)
+}
+
 type chosen struct {
 	ref string
 	v   *modVersion
@@ -487,11 +497,7 @@ func resolve(ctx context.Context, want []wantedMod, build int, get versionSource
 		if err != nil {
 			return nil, err
 		}
-		slices.SortFunc(v, func(a, b modVersion) int {
-			x, _, _ := parseSemver(a.Version)
-			y, _, _ := parseSemver(b.Version)
-			return y.cmp(x)
-		})
+		slices.SortFunc(v, newestFirst)
 		cache[ref] = v
 		return v, nil
 	}
@@ -859,6 +865,36 @@ func (m *mods) liveState() string {
 	return ""
 }
 
+var liveLines = regexp.MustCompile(`(?i)FicsitRemoteMonitoring|LogFRM|GameFeature|LogPluginManager: (Error|Warning)|LogSatisfactoryModLoader: (Error|Fatal)|BuildId|dlopen`)
+
+// getLiveReason tells what is known about a mod with live data that does not answer.
+func (s *server) getLiveReason(w http.ResponseWriter, _ *http.Request, _ *Admin) {
+	s.game.mu.RLock()
+	answer := s.game.frmLast
+	s.game.mu.RUnlock()
+	at, lines := "", []string{}
+	for _, m := range installedIn(s.mods.dir()) {
+		if m.Reference == liveMod {
+			at = m.at + " " + m.Version
+		}
+	}
+	if f, err := os.Open(s.cfg.logFile()); err == nil {
+		defer f.Close()
+		in := bufio.NewScanner(io.LimitReader(f, 64<<20))
+		in.Buffer(nil, 1<<20)
+		for in.Scan() {
+			t := cleanText(in.Text())
+			if !liveLines.MatchString(t) || strings.Contains(strings.ToLower(t), "token:") { // the token is a secret
+				continue
+			}
+			if len(lines) < 60 {
+				lines = append(lines, t[:min(len(t), 400)])
+			}
+		}
+	}
+	reply(w, map[string]any{"answer": answer, "place": at, "lines": lines})
+}
+
 /* ---- updates ---- */
 
 func (m *mods) checkMods(ctx context.Context) ([]modUpdate, error) {
@@ -893,7 +929,14 @@ func (s *server) getMods(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	if s.mods.waiting() {
 		next = installedIn(filepath.Join(s.mods.next(), "Mods"))
 	}
-	reply(w, map[string]any{"installed": installedIn(s.mods.dir()), "next": next, "waiting": s.mods.waiting(), "wanted": s.mods.wanted(), "job": s.mods.status(),
+	have, wanted, refs := installedIn(s.mods.dir()), s.mods.wanted(), []string{}
+	for _, x := range have {
+		refs = append(refs, x.Reference)
+	}
+	for _, x := range wanted {
+		refs = append(refs, x.Reference)
+	}
+	reply(w, map[string]any{"installed": have, "about": s.catalogue.about(refs), "next": next, "waiting": s.mods.waiting(), "wanted": wanted, "job": s.mods.status(),
 		"build": gameBuild(s.cfg), "found": s.lastCheck(r.Context(), "mods"), "settings": settings, "live": liveMod, "script": s.game.snapshot().Game.Script})
 }
 
@@ -987,30 +1030,6 @@ func (s *server) postMods(w http.ResponseWriter, r *http.Request, a *Admin) {
 	reply(w, ok)
 }
 
-const catalogueList = `query($f: ModFilter){ getMods(filter:$f){ count mods { id name mod_reference short_description logo downloads views last_version_date tags { name } compatibility { EA { state note } } authors { role user { username } } latestVersions { release { version } } } } }`
-
-func (s *server) getModCatalogue(w http.ResponseWriter, r *http.Request, _ *Admin) {
-	q := r.URL.Query()
-	offset, _ := strconv.Atoi(q.Get("offset"))
-	order := map[string]string{"downloads": "downloads", "new": "created_at", "updated": "last_version_date", "hot": "hotness", "name": "name"}[q.Get("order")]
-	f := map[string]any{"limit": 40, "offset": max(0, offset), "order_by": cmp.Or(order, "popularity"), "order": "desc"}
-	if order == "name" {
-		f["order"] = "asc"
-	}
-	if t := cleanText(q.Get("q")); len([]rune(t)) >= 3 {
-		f["search"] = t
-		if order == "" {
-			f["order_by"] = "search"
-		}
-	}
-	var a struct{ GetMods json.RawMessage }
-	if err := graph(r.Context(), catalogueList, map[string]any{"f": f}, &a); err != nil {
-		oops(w, err)
-		return
-	}
-	replyPacked(w, r, a.GetMods)
-}
-
 const catalogueOne = `query($id: String!){ mod: getModByIdOrReference(modIdOrReference:$id){ id name mod_reference short_description full_description logo source_url downloads views created_at last_version_date tags { name } compatibility { EA { state note } } authors { role user { username } } } }`
 
 func (s *server) getMod(w http.ResponseWriter, r *http.Request, _ *Admin) {
@@ -1029,6 +1048,7 @@ func (s *server) getMod(w http.ResponseWriter, r *http.Request, _ *Admin) {
 		oops(w, err)
 		return
 	}
+	slices.SortFunc(list, newestFirst)
 	build := gameBuild(s.cfg)
 	type shown struct {
 		Version string `json:"version"`
@@ -1049,44 +1069,6 @@ func (s *server) getMod(w http.ResponseWriter, r *http.Request, _ *Admin) {
 		out = append(out, x)
 	}
 	replyPacked(w, r, map[string]any{"mod": a.Mod, "versions": out})
-}
-
-var pictureHost = regexp.MustCompile(`^https://([a-z0-9-]+\.)*ficsit\.app/`)
-
-// getModPicture passes on a picture of the catalogue, so that the browser talks only to this server.
-func (s *server) getModPicture(w http.ResponseWriter, r *http.Request, _ *Admin) {
-	addr := r.URL.Query().Get("url")
-	if !pictureHost.MatchString(addr) || len(addr) > 500 {
-		fail(w, http.StatusBadRequest, "bad_request")
-		return
-	}
-	sum := sha256.Sum256([]byte(addr))
-	p := filepath.Join(s.mods.store(), "pictures", hex.EncodeToString(sum[:16]))
-	b, err := os.ReadFile(p)
-	if err != nil {
-		q, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, addr, nil)
-		res, e := catalogueClient.Do(q)
-		if e != nil {
-			fail(w, http.StatusBadGateway, "mods_unreachable")
-			return
-		}
-		defer res.Body.Close()
-		b, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))
-		if err != nil || res.StatusCode != http.StatusOK {
-			fail(w, http.StatusBadGateway, "mods_unreachable")
-			return
-		}
-		os.MkdirAll(filepath.Dir(p), 0700)
-		writeFile(p, bytes.NewReader(b))
-	}
-	kind := http.DetectContentType(b)
-	if !strings.HasPrefix(kind, "image/") {
-		fail(w, http.StatusBadGateway, "not_a_picture")
-		return
-	}
-	w.Header().Set("Content-Type", kind)
-	w.Header().Set("Cache-Control", "private, max-age=604800")
-	w.Write(b)
 }
 
 func (s *server) modSettingsPath(f string) (string, bool) {

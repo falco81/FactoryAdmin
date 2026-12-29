@@ -12,7 +12,7 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 * **Overview**: server state, start, stop, restart, save, name and passwords of the server, development over 90 days
 * **Status**: performance of the game and of the server, with charts for up to 90 days and an export
 * **Players**: everybody who has ever been on the server, with visits, addresses, accounts, names, chat and incidents,
-  search, notes, roles, kick and ban
+  search, notes, roles with tags, kick and ban
 * **Factory**: power with circuits and switches, production and consumption of every item, machines, trains, vehicles,
   stock, unlocks. Machines and power switches can be switched from here
 * **World**: lists of buildings, stations, vehicles, signs, crates, with a way to the map
@@ -21,7 +21,7 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 * **Messages** in the chat of the game: templates with a sender and a colour, and automatic messages for 21 events
 * **Chat** with players in both directions, with history and commands
 * **Game settings**: options of the server, Advanced Game Settings, network and performance, with descriptions
-* **Mods**: catalogue of ficsit.app, dependencies, updates, own files, settings, a list for players
+* **Mods**: catalogue of ficsit.app with categories and pictures, dependencies, updates, own files, settings, a list for players
 * **Blueprints**: copy between games, download, upload
 * **Saved games**: save, load, upload, download, delete, new game, which game starts with the server
 * **Backups** of everything, locked with a password, to other servers or a folder, by a schedule, with restore
@@ -118,6 +118,12 @@ experimental branch then cannot be used, because the next start would return the
 
 The page can look for new versions of FactoryAdmin, the game and mods every day or every week. New versions appear as a number
 in the menu. Nothing is installed without a click.
+
+### Information and pictures of mods
+
+The catalogue is a copy kept in `/var/lib/FactoryAdmin/mods`. **Update now** refreshes names, descriptions, categories and
+pictures with a progress bar, or a plan does it every day or week. All pictures take a few hundred MB; without them only those
+that somebody looks at are downloaded. The server needs access to `api.ficsit.app` and `storage.ficsit.app`.
 
 ## Backups
 

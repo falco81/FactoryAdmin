@@ -528,7 +528,8 @@ func (s *server) getUpdate(w http.ResponseWriter, r *http.Request, _ *Admin) {
 			"missing": gameMissing(s.cfg), "itself": updatesItself(r.Context(), s.cfg),
 			"plan": s.db.plan("game"), "found": s.lastCheck(r.Context(), "game"),
 		},
-		"mods": map[string]any{"plan": s.db.plan("mods"), "found": s.lastCheck(r.Context(), "mods")},
+		"catalogue": map[string]any{"plan": s.db.plan("catalogue")},
+		"mods":      map[string]any{"plan": s.db.plan("mods"), "found": s.lastCheck(r.Context(), "mods")},
 	})
 }
 
@@ -541,7 +542,7 @@ func (s *server) postUpdate(w http.ResponseWriter, r *http.Request, a *Admin) {
 		return
 	}
 	game := in.Kind == "game"
-	if !game && in.Kind != "mods" {
+	if !game && in.Kind != "mods" && !(in.Kind == "catalogue" && in.Action == "plan") {
 		in.Kind = "app"
 	}
 	switch in.Action {
@@ -567,7 +568,7 @@ func (s *server) postUpdate(w http.ResponseWriter, r *http.Request, a *Admin) {
 			oops(w, err)
 			return
 		}
-		s.log(a, "update_plan", "%s: %s %s", map[string]string{"app": "FactoryAdmin", "game": "Satisfactory", "mods": "mods"}[in.Kind], in.Plan.Every, in.Plan.Time)
+		s.log(a, "update_plan", "%s: %s %s", map[string]string{"app": "FactoryAdmin", "game": "Satisfactory", "mods": "mods", "catalogue": "ficsit.app"}[in.Kind], in.Plan.Every, in.Plan.Time)
 	case "check":
 		f, err := s.check(r.Context(), in.Kind, false)
 		if err != nil {
