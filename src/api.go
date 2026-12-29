@@ -105,7 +105,7 @@ func (s *server) routes() http.Handler {
 		"GET /api/live": s.getLive, "GET /api/map/picture": s.getMapPicture, "PUT /api/map/picture": s.putMapPicture, "POST /api/map/picture": s.dropMapPicture,
 		"GET /api/blueprints": s.getBlueprints, "POST /api/blueprints": s.postBlueprint, "GET /api/blueprints/file": s.downloadBlueprint, "PUT /api/blueprints/file": s.uploadBlueprint,
 		"GET /api/mods": s.getMods, "POST /api/mods": s.postMods, "GET /api/mods/catalogue": s.getModCatalogue, "GET /api/mods/one": s.getMod, "GET /api/mods/live": s.getLiveReason, "GET /api/mods/information": s.getCatalogueState, "POST /api/mods/information": s.postCatalogueState,
-		"PUT /api/mods/file": s.uploadMod, "GET /api/mods/picture": s.getModPicture, "GET /api/icons": s.getIcons, "GET /api/icons/file": s.getIcon, "GET /api/models": s.getModels, "GET /api/models/file": s.getModel, "GET /api/mods/settings": s.getModSettings, "GET /api/mods/list": s.getModList,
+		"PUT /api/mods/file": s.uploadMod, "GET /api/mods/picture": s.getModPicture, "GET /api/icons": s.getIcons, "GET /api/icons/file": s.getIcon, "GET /api/models": s.getModels, "GET /api/models/file": s.getModel, "GET /api/land": s.getLand, "GET /api/land/file": s.getLandFile, "GET /api/mods/settings": s.getModSettings, "GET /api/mods/list": s.getModList,
 		"GET /api/messages": s.getMessages, "POST /api/messages": s.postMessages, "GET /api/rules": s.getRules, "POST /api/rules": s.postRules,
 		"GET /api/players": s.getHistoryPlayers, "GET /api/players/one": s.getHistoryPlayer, "GET /api/players/search": s.getHistorySearch,
 		"GET /api/players/record": s.getHistoryRecord, "GET /api/players/around": s.getHistoryAround, "GET /api/players/file": s.getHistoryFile,

@@ -9,8 +9,8 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
   search, layers and operations on the right mouse button. A picture of your own can lie under it
 * **3D view** of the factory in the browser: buildings, belts, pipes, rails and wires as simple shapes of about the real size, or as in the game with your own build of FactoryAdmin Live,
   moving trains, vehicles, drones and players, a click tells what it is. The graphics card of the visitor draws it, the server
-  only sends the places. It needs WebGL 2. The landscape is not in
-  a saved game, the own mod measures it in the running game
+  only sends the places. It needs WebGL 2. The landscape with rocks, trees and water comes with your own build of FactoryAdmin Live too,
+  without it the mod measures the ground in the running game
 * **Admin panel** over the map: every page of the interface beside it, with a first page of quick actions. The button
   above the map or Alt+Q opens it, in full screen too
 * **Overview**: server state, start, stop, restart, save, name and passwords of the server, development over 90 days
@@ -159,7 +159,7 @@ that somebody looks at are downloaded. The server needs access to `api.ficsit.ap
 ## Backups
 
 One file holds the database of FactoryAdmin, its configuration, the configuration of the game, the running game, other saves,
-blueprints, mods with their settings, the measured landscape and your picture of the map. Only the programs, the HTTPS certificate
+blueprints, mods with their settings, shapes of buildings, the landscape and your picture of the map. Only the programs, the HTTPS certificate
 and the firewall are not in it. Mods are put back when the game has the same build as in the backup. The file is locked with your password in the format of `openssl enc`, so it can be
 opened without this program; `RESTORE.md` beside each backup says how. Places can be a folder, SFTP, SCP, FTP, FTPS or a Windows
 share. Restore a backup on the page Backups or as root:

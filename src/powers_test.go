@@ -139,6 +139,20 @@ func TestIcons(t *testing.T) {
 	if n, err := m.takeModels(pack(map[string]string{"x": "y"})); n != 0 || err != nil || !isFile(filepath.Join(m.models(), "Build_A.bin")) {
 		t.Errorf("a package without shapes: %d %v", n, err)
 	}
+	// the landscape
+	field := func(side int) string { return strings.Repeat("\x00", side*side*2) }
+	world := map[string]string{"land/land.json": `{"ground":{"x":-10,"y":0,"step":2,"side":64,"low":-5,"unit":0.01,"means":[[1,1,1]]},"materials":[{"t":"s.png","m":"s.png","k":5,"c":[1,1,1],"r":0,"w":[24,4]}],"shapes":[{"f":"r.bin","r":3,"k":"rock","at":0,"n":2},{"f":"r.bin","r":3,"k":"rock","at":1,"n":2}]}`,
+		"land/height.bin": field(64), "land/water.bin": field(landSide), "land/ground.png": b.String(), "land/layers.png": b.String(), "land/things.bin": strings.Repeat("\x00", 56), "land/s.png": b.String(), "land/r.bin": shape(2)}
+	if ok, err := m.takeWorld(pack(world)); !ok || err != nil {
+		t.Fatalf("landscape: %v", err)
+	}
+	if kept, _ := os.ReadFile(filepath.Join(m.world(), worldMap)); strings.Count(string(kept), "r.bin") != 1 || strings.Count(string(kept), "s.png") != 2 {
+		t.Errorf("landscape: %s", kept)
+	}
+	world["land/height.bin"] = "short"
+	if ok, err := m.takeWorld(pack(world)); ok || err == nil || !isFile(filepath.Join(m.world(), "height.bin")) {
+		t.Errorf("a broken landscape: %v %v", ok, err)
+	}
 	to := filepath.Join(t.TempDir(), "icons")
 	if err := restoreFiles(m.icons(), to, iconMap, iconFile); err != nil || !isFile(filepath.Join(to, iconMap)) {
 		t.Errorf("restore: %v", err)

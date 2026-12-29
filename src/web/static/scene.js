@@ -97,21 +97,21 @@ void main() {
 const LAND_V = `#version 300 es
 precision highp float; precision highp int; precision highp isampler2D;
 layout(location=0) in vec2 p; layout(location=1) in vec3 at;
-uniform mat4 view; uniform vec3 eye; uniform isampler2D land, water; uniform vec4 field; uniform bool wet; uniform int cells;
+uniform mat4 view; uniform vec3 eye; uniform isampler2D land, water; uniform vec4 field; uniform bool wet, soil; uniform int cells, piece; uniform float unit;
 out vec3 w, n; out float none, deep, rim;
 int high(ivec2 i) { int h = texelFetch(land, clamp(i, ivec2(0), ivec2(int(field.w) - 1)), 0).r; return h == -32767 ? -32768 : h; } // -32767: measured, there is nothing
 void main() {
-  int step = int(at.z); vec2 q = clamp(p, 0.0, float(cells)); ivec2 i = ivec2(at.xy) + ivec2(q) * (int(PIECE) / cells); i = min(i, ivec2(int(field.w) - 1));
-  int a = high(i), b = texelFetch(water, i, 0).r; none = a == -32768 || wet && b == -32768 ? 1.0 : 0.0; deep = wet ? float(b - a) * 0.1 : 0.0;
-  float z = float(wet ? b : a) * 0.1; if (wet && b != -32768 && a == -32768) { none = 0.0; deep = 50.0; }
+  int step = int(at.z); vec2 q = clamp(p, 0.0, float(cells)); ivec2 i = ivec2(at.xy) + ivec2(q) * (piece / cells); i = min(i, ivec2(int(field.w) - 1));
+  int a = high(i), b = texelFetch(water, i, 0).r; none = a == -32768 || wet && b == -32768 ? 1.0 : 0.0; deep = wet ? float(b - a) * unit : 0.0;
+  float z = float(wet ? b : a) * unit; if (wet && b != -32768 && a == -32768) { none = 0.0; deep = 50.0; }
   if (none > 0.5) z = field.z == 0.0 ? 0.0 : eye.z - 500.0;
-  int k = max(1, step); int x0 = high(i - ivec2(k, 0)), x1 = high(i + ivec2(k, 0)), y0 = high(i - ivec2(0, k)), y1 = high(i + ivec2(0, k)); rim = !wet && min(min(x0, x1), min(y0, y1)) == -32768 ? 1.0 : 0.0; if (x0 == -32768) x0 = a; if (x1 == -32768) x1 = a; if (y0 == -32768) y0 = a; if (y1 == -32768) y1 = a;
-  n = wet ? vec3(0, 0, 1) : normalize(vec3(float(x0 - x1) * 0.1, float(y0 - y1) * 0.1, float(2 * k) * field.z));
+  int k = max(1, step); int x0 = high(i - ivec2(k, 0)), x1 = high(i + ivec2(k, 0)), y0 = high(i - ivec2(0, k)), y1 = high(i + ivec2(0, k)); rim = !wet && !soil && min(min(x0, x1), min(y0, y1)) == -32768 ? 1.0 : 0.0; if (x0 == -32768) x0 = a; if (x1 == -32768) x1 = a; if (y0 == -32768) y0 = a; if (y1 == -32768) y1 = a;
+  n = wet ? vec3(0, 0, 1) : normalize(vec3(float(x0 - x1) * unit, float(y0 - y1) * unit, float(2 * k) * field.z));
   if (!wet && q != p) z -= 4.0 + float(step) * 3.0;
   w = vec3(field.xy + vec2(i) * field.z, z) - eye; gl_Position = view * vec4(w, 1);
 }`;
 const LAND_F = `#version 300 es
-precision highp float; in vec3 w, n; in float none, deep, rim; uniform bool wet, there, plain; uniform sampler2D picture; uniform vec4 box; out vec4 frag;
+precision highp float; precision highp int; precision highp sampler2DArray; in vec3 w, n; in float none, deep, rim; uniform bool wet, there, plain, soil; uniform sampler2D picture, slopes, ground; uniform sampler2DArray kinds; uniform vec4 box, field; uniform vec3 means[24]; out vec4 frag;
 ${LIGHT}
 void main() {
   if (none > 0.001) discard;
@@ -123,6 +123,14 @@ void main() {
     vec3 c = mix(vec3(0.16, 0.5, 0.52), vec3(0.04, 0.2, 0.32), 1.0 - exp(-deep * 0.12)) * (0.55 + 0.45 * lit(w, vec3(0, 0, 1))), up = reflect(-to, k); up.z = abs(up.z);
     c = mix(c, heaven(up), f) + pow(max(dot(k, normalize(to + SUN)), 0.0), 220.0) * vec3(1.0, 0.9, 0.7) * 0.7;
     frag = vec4(haze(c, w), mix(0.45, 0.93, 1.0 - exp(-deep * 0.35))); return;
+  }
+  if (soil) { // what lies there in the game: a colour for each point, and near also the texture of its kind
+    vec2 at = (g - field.xy) / field.z, uv = (at + 0.5) / field.w; vec2 s = texture(slopes, uv).rg; m = normalize(vec3(s, sqrt(max(0.02, 1.0 - dot(s, s))))); vec3 c = texture(ground, uv).rgb;
+    float near = clamp(1.25 - far / 700.0, 0.0, 1.0); ivec2 i = ivec2(floor(at)); vec2 f = fract(at), dx = dFdx(g), dy = dFdy(g);
+    if (near > 0.0) { vec3 sum = vec3(0); for (int k = 0; k < 4; k++) { ivec2 o = ivec2(k & 1, k >> 1); int q = clamp(int(round(255.0 - texelFetch(ground, clamp(i + o, ivec2(0), ivec2(int(field.w) - 1)), 0).a * 255.0)), 0, 23);
+      sum += textureGrad(kinds, vec3(g / 3.2, float(q)), dx / 3.2, dy / 3.2).rgb / max(means[q], vec3(0.05)) * (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y); } c *= mix(vec3(1), sum, near); }
+    c *= 0.88 + 0.24 * noise(g * 0.03) * noise(g * 0.007 + 9.0) + 0.06 * noise(g * 0.21);
+    frag = vec4(haze(shine(c, m, w, 0.0), w), 1); return;
   }
   float a = noise(g * 0.016), b = noise(g * 0.13), d = noise(g * 1.1) * clamp(1.3 - far * 0.004, 0.0, 1.0), z = w.z + eye.z;
   vec3 grass = mix(vec3(0.29, 0.35, 0.18), vec3(0.45, 0.43, 0.25), smoothstep(0.25, 0.8, a * 0.65 + b * 0.35)), sand = mix(vec3(0.66, 0.55, 0.38), vec3(0.58, 0.47, 0.33), b), rock = mix(vec3(0.42, 0.38, 0.34), vec3(0.55, 0.49, 0.42), noise(vec2(z * 0.35, (g.x + g.y) * 0.05)));
@@ -166,15 +174,15 @@ function startGL() {
     for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
     return {p, u};
   };
-  G3.gl = gl; G3.parts = program(VERTEX, FRAGMENT); G3.floor = program(GROUND_V, GROUND_F); G3.sky = program(SKY_V, SKY_F); G3.field = program(LAND_V.replace('PIECE', LAND.piece), LAND_F);
+  G3.gl = gl; G3.parts = program(VERTEX, FRAGMENT); G3.floor = program(GROUND_V, GROUND_F); G3.sky = program(SKY_V, SKY_F); G3.field = program(LAND_V, LAND_F);
   const [corners, forms] = makeForms(); G3.forms = forms; G3.vao = gl.createVertexArray(); gl.bindVertexArray(G3.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
   for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
   for (const i of [2, 3]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   G3.floorVao = gl.createVertexArray(); gl.bindVertexArray(G3.floorVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null; G3.shade = null; G3.heights = null; startLand(gl); startModels(gl, program);
+  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null; G3.shade = null; G3.heights = null; startLand(gl); startModels(gl, program); startNature(gl, program);
   // different kinds of samplers may never share a place, not even when they are not used
-  for (const o of [G3.parts, G3.floor, G3.sky, G3.field]) { gl.useProgram(o.p); [['picture', 0], ['shade', 1], ['land', 2], ['water', 3]].forEach(([n, i]) => o.u[n] && gl.uniform1i(o.u[n], i)); }
+  for (const o of [G3.parts, G3.floor, G3.sky, G3.field]) { gl.useProgram(o.p); [['picture', 0], ['shade', 1], ['land', 2], ['water', 3], ['slopes', 7], ['ground', 8], ['kinds', 9]].forEach(([n, i]) => o.u[n] && gl.uniform1i(o.u[n], i)); }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
   gl.enable(gl.DEPTH_TEST);
   if (G3.block) sendBlock();
@@ -253,9 +261,9 @@ function frame3D(now) {
   const dt = Math.min(0.1, G3.last ? (now - G3.last) / 1000 : 0.016); G3.last = now;
   const flying = fly(dt), glide = movingThings(now);
   if (G3.follow) { const m = G3.moving.get(G3.follow); if (m) G3.at = [m.now[0], m.now[1], m.now[2] + 1]; else G3.follow = null; }
-  camera(); chooseParts(flying ? dt : 0); makeShade();
+  camera(); chooseParts(flying ? dt : 0); chooseThings(); makeShade();
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  drawSky(); drawGround(); drawLand(false); drawParts(0); drawLand(true); drawBeams(); drawLabels();
+  drawSky(); drawGround(); drawLand(false); drawThings(0); drawParts(0); drawLand(true); drawBeams(); drawLabels();
   if (flying || glide) ask3D(); else G3.last = 0;
 }
 /** What every program needs for the light. */
@@ -282,7 +290,7 @@ function makeShade() {
   G3.sunView = new Float32Array([x[0] / wide, y[0] / wide, -sun[0] / deep, 0, x[1] / wide, y[1] / wide, -sun[1] / deep, 0, x[2] / wide, y[2] / wide, -sun[2] / deep, 0, ox, oy, oz, 1]);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); // it cannot be read while it is made
   gl.bindFramebuffer(gl.FRAMEBUFFER, G3.shade.f); gl.viewport(0, 0, N, N); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
-  const old = G3.view, on = G3.shadeOn; G3.view = G3.sunView; G3.shadeOn = false; drawParts(3); drawLand(false, true); G3.view = old; G3.shadeOn = on; gl.disable(gl.POLYGON_OFFSET_FILL);
+  const old = G3.view, on = G3.shadeOn; G3.view = G3.sunView; G3.shadeOn = false; drawParts(3); drawThings(3); drawLand(false, true); G3.view = old; G3.shadeOn = on; gl.disable(gl.POLYGON_OFFSET_FILL);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G3.shade.c); gl.activeTexture(gl.TEXTURE0);
 }
 const fogNow = () => 0.35 / Math.max(2500, G3.far * 3);
@@ -374,7 +382,7 @@ function pick3D(px, py) {
   }
   const x = Math.round(px), y = Math.round(H - py), R = 3, box = [Math.max(0, x - R), Math.max(0, y - R), 2 * R + 1, 2 * R + 1], b = new Uint8Array(box[2] * box[3] * 4);
   camera(); gl.bindFramebuffer(gl.FRAMEBUFFER, G3.target.f); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...box); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  drawLand(false, true); drawParts(1); gl.readPixels(...box, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  drawLand(false, true); drawThings(3); drawParts(1); gl.readPixels(...box, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   let id = 0, far = 99; for (let i = 0; i < b.length; i += 4) { const n = b[i] | b[i + 1] << 8 | b[i + 2] << 16, d = Math.hypot(i / 4 % box[2] - R, Math.floor(i / 4 / box[2]) - R); if (n && d < far) { id = n; far = d; } }
   if (!id) return null;
   if (id > G3.count) { const m = [...G3.moving.values()][id - G3.count - 1]; return m && {thing: m.thing, at: m.now, index: null}; }
@@ -415,7 +423,7 @@ function set3D(on) {
   }
   if (M.box) M.box.classList.toggle('three', on);
   if (G3.cv && $('live-bar') && $('live-bar').contains(document.activeElement)) (on ? G3.cv : M.cv).focus({preventScroll: true}); // or the bar would not be drawn again
-  mapInfo(null); drawLiveBar(); if (on) { if (M.follow) G3.follow = M.follow; loadScene().catch(report); if (!MODELS.classes) loadModels().catch(report); } ask3D(); repaintMap();
+  mapInfo(null); drawLiveBar(); if (on) { if (M.follow) G3.follow = M.follow; loadScene().catch(report); if (!MODELS.classes) loadModels().catch(report); if (!WILD.on) loadNature().catch(report); } ask3D(); repaintMap();
 }
 function mount3D(box) {
   const cv = G3.cv = h('canvas', {class: 'gl', tabindex: '0', 'aria-label': t('d3')}), over = G3.over = h('canvas', {class: 'gl names', 'aria-hidden': 'true'});

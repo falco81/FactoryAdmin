@@ -3,7 +3,8 @@
 // themselves are only in the game. Like the pictures they stay on this computer and in the package for the own server.
 //
 // models.json: {"materials": [{t, m, k, c, r}], "classes": {"Build_X": {"f": "Build_X.bin", "way": true}}}, way: it is stretched along its length
-//   t texture, m masks of it (red shade, green first paint, blue second paint), k 0 one texture, 1 layers one below another, 2 only the colour c, 3 glass, r 1 every other repetition is mirrored
+//   t texture, m masks of it (red shade, green first paint, blue second paint), k 0 one texture, 1 layers one below another, 2 only the colour c, 3 glass,
+//   4 a texture with holes, 5 a rock: t from all sides and m on what faces up, w metres of one repetition of both, r 1 every other repetition is mirrored
 // Build_X.bin: length of the head (uint32), the head as JSON {"low", "size", "lods": [{"v": [at, count], "i": [at, count, bytes of one], "parts": [[material, from, count]]}]},
 //   then the numbers; a corner is x y z 0 (int16, 32767 is the whole size), nx ny nz 0 (int8), u v (half)
 
@@ -27,6 +28,12 @@ public class GameMesh : UObject
 
     public override void Deserialize(FAssetArchive Ar, long validPos)
     {
+        if (Ar.Owner is not IoPackage) // a mesh of the modding project says what it is painted with
+        {
+            base.Deserialize(Ar, validPos);
+            Ar.Position = validPos;
+            return;
+        }
         long from = Ar.Position;
         var b = Ar.ReadBytes((int)(validPos - from));
         int Int(int at) => BitConverter.ToInt32(b, at);
@@ -69,7 +76,7 @@ public record Skin(string Texture, string Mask, int Kind, float[] Colour, bool O
 
 public class Models(Func<string, GameMesh?> shape, string content, string target, Func<string, int, byte[]?> texture, Func<string, string, bool, byte[]?> mask)
 {
-    const int Near = 6000, Far = 700, Most = 60000; // triangles of a building from near and from far, more than the last is not taken
+    const int Near = 14000, Far = 900, Most = 80000; // triangles of a building from near and from far, more than the last is not taken
 
     readonly DefaultFileProvider project = Project(content);
     readonly Dictionary<string, GameMesh?> meshes = [];
@@ -78,6 +85,9 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
     readonly Dictionary<string, int> numbers = [];
     readonly List<object> materials = [];
     readonly Dictionary<string, int> lost = [];
+    readonly Dictionary<string, int> natural = [];
+    readonly Dictionary<string, string> kept = [];
+    readonly Dictionary<string, float> radii = [];
 
     static DefaultFileProvider Project(string content)
     {
@@ -104,7 +114,7 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
                     Lose("no parts");
                     continue;
                 }
-                var made = Make(parts, way != "");
+                var made = Make(parts, Number, Near, Far);
                 if (made == null) continue;
                 File.WriteAllBytes(Path.Combine(target, name + ".bin"), made);
                 classes[name] = way != "" ? new { f = name + ".bin", way = true } : new { f = name + ".bin" };
@@ -114,7 +124,7 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
                 Lose(e.GetType().Name + ": " + e.Message.ReplaceLineEndings(" "));
             }
         }
-        foreach (var (why, n) in lost.OrderByDescending(x => x.Value).Take(25)) Console.WriteLine($"  {n} x {why}");
+        Report();
         Console.WriteLine($"{classes.Count} models of {all} buildings, {materials.Count} surfaces");
         if (classes.Count == 0) return 1;
         File.WriteAllText(Path.Combine(target, "models.json"), JsonSerializer.Serialize(new { materials, classes }));
@@ -126,7 +136,7 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
     // ---- what the project says ----
 
     // "/Game/FactoryGame/A/B.B", "Content/FactoryGame/A/B.uasset" and "FactoryGame/Content/FactoryGame/A/B" are all A/B.
-    static string Short(string? path)
+    public static string Short(string? path)
     {
         path = (path ?? "").Replace('\\', '/').Trim('/');
         int slash = path.LastIndexOf('/'), dot = path.IndexOf('.', slash + 1);
@@ -138,7 +148,7 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
         return "";
     }
 
-    static string Named(FPackageIndex? x) => x is { IsNull: false } ? Short(x.ResolvedObject?.GetPathName()) : "";
+    public static string Named(FPackageIndex? x) => x is { IsNull: false } ? Short(x.ResolvedObject?.GetPathName()) : "";
 
     IPackage? Asset(string path) => path != "" && project.TryLoadPackage($"Content/FactoryGame/{path}.uasset", out var p) ? p : null;
 
@@ -231,17 +241,19 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
         return buildings[path] = (parts, way);
     }
 
-    // The paint of a material: what it does not say itself, the material that it was made from says.
-    Skin Paint(string path)
+    static float[] Seen(FLinearColor x) => new[] { x.R, x.G, x.B }.Select(x => (float)Math.Round(Math.Pow(Math.Clamp(x, 0, 1), 1 / 2.2), 3)).ToArray();
+
+    // Everything that a material and those that it was made from say.
+    (Dictionary<string, string> Textures, Dictionary<string, FLinearColor> Colours, Dictionary<string, bool> Switches, List<string> Chain, string Blend) Says(string path)
     {
-        if (skins.TryGetValue(path, out var known)) return known;
         var textures = new Dictionary<string, string>();
         var colours = new Dictionary<string, FLinearColor>();
         var switches = new Dictionary<string, bool>();
-        string at = path, last = path;
+        var chain = new List<string>();
+        string at = path, blend = "";
         for (int i = 0; i < 12 && Asset(at)?.GetExports().FirstOrDefault(x => x.Class?.Name.ToString() is "Material" or "MaterialInstanceConstant") is { } m; i++)
         {
-            last = at;
+            chain.Add(at);
             static string Of(FStructFallback x) => x.GetOrDefault<FStructFallback?>("ParameterInfo")?.GetOrDefault<FName>("Name").Text ?? "";
             foreach (var x in m.GetOrDefault("TextureParameterValues", Array.Empty<FStructFallback>())) textures.TryAdd(Of(x), Named(x.GetOrDefault<FPackageIndex?>("ParameterValue")));
             foreach (var x in m.GetOrDefault("VectorParameterValues", Array.Empty<FStructFallback>())) colours.TryAdd(Of(x), x.GetOrDefault<FLinearColor>("ParameterValue"));
@@ -250,13 +262,27 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
             {
                 if (Named(x.GetOrDefault<FPackageIndex?>("Texture")) is { Length: > 0 } t) textures.TryAdd(x.GetOrDefault<FName>("ParameterName").Text is { Length: > 0 } n && n != "None" ? n : "sample " + t, t);
             }
+            foreach (var x in new[] { m.GetOrDefault<FStructFallback?>("BasePropertyOverrides")?.Properties, m.Properties })
+            {
+                if (blend == "") blend = x?.FirstOrDefault(p => p.Name.Text == "BlendMode")?.Tag?.GenericValue?.ToString() ?? "";
+            }
             at = Named(m.GetOrDefault<FPackageIndex?>("Parent"));
         }
+        if (chain.Count == 0) chain.Add(path);
+        return (textures, colours, switches, chain, blend);
+    }
+
+    // The paint of a material: what it does not say itself, the material that it was made from says.
+    Skin Paint(string path)
+    {
+        if (skins.TryGetValue(path, out var known)) return known;
+        var (textures, colours, switches, chain, _) = Says(path);
+        string last = chain[^1];
         string Find(string parameter, string file) => textures.Where(x => Regex.IsMatch(x.Key, parameter, RegexOptions.IgnoreCase) && x.Value != "").Select(x => x.Value).FirstOrDefault()
             ?? textures.Values.FirstOrDefault(x => x.StartsWith("Buildable/") && Regex.IsMatch(x, file, RegexOptions.IgnoreCase)) ?? "";
         string colour = Find("^(Albedo|Base ?Colou?r|Diffuse|BC)", "_(BC|Alb|Albedo|D|BaseColor)$"), masks = Find("^(AO ?Masks?|Mask ?AO)$", "_AOMasks?$");
         var tint = colours.Where(x => Regex.IsMatch(x.Key, "colou?r|tint", RegexOptions.IgnoreCase) && !Regex.IsMatch(x.Key, "emis|light|glow", RegexOptions.IgnoreCase)).Select(x => (FLinearColor?)x.Value).FirstOrDefault() ?? new FLinearColor(0.25f, 0.27f, 0.3f, 1);
-        var rgb = new[] { tint.R, tint.G, tint.B }.Select(x => (float)Math.Round(Math.Pow(Math.Clamp(x, 0, 1), 1 / 2.2), 3)).ToArray();
+        var rgb = Seen(tint);
         bool paint = switches.GetValueOrDefault("CanBePainted", true), old = switches.GetValueOrDefault("bUseLegacyPaintTextures", !Regex.IsMatch(last, "BakedStencil"));
         int kind = Regex.IsMatch(path, "Glass|Window", RegexOptions.IgnoreCase) ? 3 : last.EndsWith("MM_Factory_Array") ? 1 : colour == "" ? 2 : 0;
         return skins[path] = new Skin(kind > 1 ? "" : colour, !paint || kind != 0 || !old && masks == "" ? "" : masks == "" ? colour : masks, kind, rgb, old || masks == "");
@@ -282,6 +308,106 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
         return numbers[key] = numbers.Count;
     }
 
+    // ---- nature ----
+
+    const string Tiles = "World/Environment/Landscape/Texture/Tiles/";
+
+    // What grows and lies in the world. Rocks have no own colours, they get them from two textures that lie over the whole world. -1: it is not to be drawn.
+    public int Natural(string path)
+    {
+        if (natural.TryGetValue(path, out int known)) return known;
+        if (path == "" || Regex.IsMatch(path, @"Decal|Fog|Hologram|Invisible|Imposter|Billboard|_BB|LightShaft|Water|CaveHole|MissingMaterial|Emissive_?Plane|Cloud|/Sky/|RainOc|/DayNight/", RegexOptions.IgnoreCase)) return natural[path] = -1;
+        var (textures, colours, _, chain, blend) = Says(path);
+        if (Regex.IsMatch(blend, "Translucent|Additive|Modulate")) return natural[path] = -1;
+        string all = string.Join(" ", chain);
+        string Tile(string x) => x.StartsWith(Tiles) ? x : "";
+        var tint = colours.Where(x => Regex.IsMatch(x.Key, "^(Colou?r ?Tint|Rock Base Color|Albedo Tint)$", RegexOptions.IgnoreCase)).Select(x => (FLinearColor?)x.Value).FirstOrDefault() ?? new FLinearColor(1, 1, 1, 1);
+        string t, m = "";
+        int kind = 5;
+        float[] wide = [10, 5];
+        if (all.Contains("/DesertRock_WA"))
+        {
+            t = "World/Environment/Rock/DesertRock/Texture/TX_DesertRock_Rough_01_Alb";
+            if (all.Contains("Sandy")) m = Tiles + "Sand/TX_Sand_BC";
+        }
+        else if (all.Contains("/Rock_WA"))
+        {
+            t = "World/Environment/Rock/Cliff/Textures/CliffSediment/Cliff_Sediment_Alb";
+            m = Tile(textures.GetValueOrDefault("Albedo", ""));
+            if (m == "") m = Tiles + "RedJungle/TX_Grass_RedJungle_01_Alb";
+            wide = [24, 4];
+        }
+        else if (all.Contains("/MM_Arc_01"))
+        {
+            t = textures.GetValueOrDefault("Detail albedo", "World/Environment/Rock/Arc/Texture/Textures/TX_Arc_Rock_BC");
+            m = Regex.IsMatch(path, "Red", RegexOptions.IgnoreCase) ? Tiles + "GrassRed/TX_GrassRed_01_Alb" : path.Contains("Grass") ? Tiles + "Grass/TX_Grass_01_Alb" : path.Contains("Forest") ? Tiles + "Forest/TX_Forest_01_Alb" : path.Contains("Desert") ? Tiles + "Sand/TX_Sand_BC" : "";
+        }
+        else
+        {
+            t = textures.Where(x => x.Value != "" && Regex.IsMatch(x.Key, @"^((Grass )?Albedo( ?\(RGB.*)?|Base ?Colou?r|Diffuse|BC)$", RegexOptions.IgnoreCase)).Select(x => x.Value).FirstOrDefault()
+                ?? textures.Values.FirstOrDefault(x => Regex.IsMatch(x, "_(BC|Alb|Albedo|D|BaseColor|Diffuse)(_|$)", RegexOptions.IgnoreCase)) ?? "";
+            kind = blend.Contains("Masked") || Regex.IsMatch(all, "Grass_Master|Foliage_Master") ? 4 : 0;
+            if (t == "")
+            {
+                kind = 2;
+                if (tint.R >= 1) tint = colours.Where(x => Regex.IsMatch(x.Key, "colou?r", RegexOptions.IgnoreCase) && !Regex.IsMatch(x.Key, "emis|light|glow", RegexOptions.IgnoreCase)).Select(x => (FLinearColor?)x.Value).FirstOrDefault() ?? new FLinearColor(0.2f, 0.17f, 0.14f, 1);
+            }
+        }
+        string key = JsonSerializer.Serialize(new { t, m, kind, Colour = Seen(tint) });
+        if (numbers.TryGetValue(key, out int n)) return natural[path] = n;
+        string picture = Kept(t, kind == 4), top = Kept(m, false);
+        if (picture == "" && kind != 2) Lose("surface without a texture: " + path);
+        var colour = Seen(tint);
+        if (picture == "" && kind != 2) colour = colour.Zip(new[] { 0.45f, 0.41f, 0.36f }, (a, b) => a * b).ToArray();
+        materials.Add(new { t = picture, m = top, k = picture == "" ? 2 : kind, c = colour, r = 0, w = wide });
+        return natural[path] = numbers[key] = numbers.Count;
+    }
+
+    // One texture is in one file, even when more surfaces use it.
+    string Kept(string path, bool holes)
+    {
+        if (path == "") return "";
+        string key = path + holes;
+        if (kept.TryGetValue(key, out var name)) return name;
+        var picture = holes ? mask(path, "holes", false) : texture(path, 512);
+        if (picture == null) return kept[key] = "";
+        name = $"t{kept.Count}_{Regex.Replace(path[(path.LastIndexOf('/') + 1)..], @"[^A-Za-z0-9_\-]", "_")}.png";
+        File.WriteAllBytes(Path.Combine(target, name), picture);
+        return kept[key] = name;
+    }
+
+    // Half the diagonal of a mesh in metres, 0 when it cannot be read.
+    public float Radius(string path)
+    {
+        if (radii.TryGetValue(path, out float known)) return known;
+        var verts = Mesh(path)?.Levels[0].PositionVertexBuffer!.Verts;
+        if (verts == null) return radii[path] = 0;
+        var size = new FVector(verts.Max(v => v.X) - verts.Min(v => v.X), verts.Max(v => v.Y) - verts.Min(v => v.Y), verts.Max(v => v.Z) - verts.Min(v => v.Z));
+        return radii[path] = size.Size() * 0.005f;
+    }
+
+    // The box around a mesh in its own axes, in centimetres.
+    public (FVector Low, FVector High) Box(string path)
+    {
+        var verts = Mesh(path)!.Levels[0].PositionVertexBuffer!.Verts;
+        return (new FVector(verts.Min(v => v.X), verts.Min(v => v.Y), verts.Min(v => v.Z)), new FVector(verts.Max(v => v.X), verts.Max(v => v.Y), verts.Max(v => v.Z)));
+    }
+
+    // A single mesh of the world with the surfaces that it has there.
+    public bool Single(string mesh, List<string> paint, string file)
+    {
+        var made = Make([new Part("", mesh, new FTransform(FVector.ZeroVector), paint)], Natural, 7000, 500);
+        if (made != null) File.WriteAllBytes(Path.Combine(target, file), made);
+        return made != null;
+    }
+
+    public List<object> Materials => materials;
+
+    public void Report()
+    {
+        foreach (var (why, n) in lost.OrderByDescending(x => x.Value).Take(40)) Console.WriteLine($"  {n} x {why}");
+    }
+
     // ---- what the game has ----
 
     GameMesh? Mesh(string path)
@@ -297,7 +423,15 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
 
     static int Triangles(FStaticMeshLODResources x) => x.Sections.Sum(s => s.NumTriangles);
 
-    byte[]? Make(List<Part> parts, bool way)
+    // The finest level that is not too expensive. The next one may be only a box around the thing, then a more expensive one is better.
+    static FStaticMeshLODResources? Level(List<FStaticMeshLODResources> levels, int share)
+    {
+        int i = levels.FindIndex(x => Triangles(x) <= share);
+        if (i < 0) return levels.LastOrDefault();
+        return i > 0 && Triangles(levels[i - 1]) <= share * 5 && Triangles(levels[i]) * 6 < Triangles(levels[i - 1]) ? levels[i - 1] : levels[i];
+    }
+
+    byte[]? Make(List<Part> parts, Func<string, int> number, int near, int far)
     {
         var all = parts.Select(p => (Part: p, Mesh: Mesh(p.Mesh), Slots: Slots(p.Mesh))).Where(x => x.Mesh != null).ToList();
         if (all.Count == 0) return null;
@@ -305,14 +439,20 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
         var lods = new List<object>();
         float[] low = [], size = [];
         int before = int.MaxValue;
-        foreach (int most in new[] { Near, Far })
+        foreach (int most in new[] { near, far })
         {
             var corners = new List<(FVector At, FVector Up, float U, float V)>();
             var groups = new SortedDictionary<int, List<int>>();
             foreach (var (part, mesh, slots) in all)
             {
                 int share = Math.Max(60, most / all.Count);
-                var level = mesh!.Levels.FirstOrDefault(x => Triangles(x) <= share) ?? mesh.Levels[^1];
+                int Surface(int index)
+                {
+                    var paint = part.Paint.ElementAtOrDefault(index) is { Length: > 0 } other ? other : slots.ElementAtOrDefault(index) ?? "";
+                    return Regex.IsMatch(paint, "Decal|Fog|Hologram|Invisible", RegexOptions.IgnoreCase) ? -1 : number(paint);
+                }
+                // The last level of a tree is a picture that turns to the player, it cannot be used here.
+                if (Level(mesh!.Levels.Where(l => l.Sections.Any(s => s.NumTriangles > 0 && Surface(s.MaterialIndex) >= 0)).ToList(), share) is not { } level) continue;
                 int first = corners.Count;
                 var verts = level.PositionVertexBuffer!.Verts;
                 var s = part.At.Scale3D;
@@ -325,10 +465,9 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
                 }
                 foreach (var section in level.Sections)
                 {
-                    var paint = part.Paint.ElementAtOrDefault(section.MaterialIndex) is { Length: > 0 } other ? other : slots.ElementAtOrDefault(section.MaterialIndex) ?? "";
-                    if (Regex.IsMatch(paint, "Decal|Fog|Hologram|Invisible", RegexOptions.IgnoreCase)) continue;
-                    int number = Number(paint);
-                    if (!groups.TryGetValue(number, out var list)) groups[number] = list = [];
+                    int surface = Surface(section.MaterialIndex);
+                    if (surface < 0) continue;
+                    if (!groups.TryGetValue(surface, out var list)) groups[surface] = list = [];
                     for (int i = 0; i < section.NumTriangles * 3; i++) list.Add(first + (int)level.IndexBuffer!.Buffer![section.FirstIndex + i]);
                 }
             }
@@ -365,10 +504,10 @@ public class Models(Func<string, GameMesh?> shape, string content, string target
             bool wide = used.Count > 65535;
             var list2 = new List<int[]>();
             int total = 0;
-            foreach (var (number, list) in groups)
+            foreach (var (surface, list) in groups)
             {
                 if (list.Count == 0) continue;
-                list2.Add([number, total, list.Count]);
+                list2.Add([surface, total, list.Count]);
                 total += list.Count;
                 foreach (int i in list)
                 {

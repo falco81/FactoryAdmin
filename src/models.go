@@ -35,6 +35,7 @@ type modelSurface struct {
 	Kind    int        `json:"k"`
 	Colour  [3]float64 `json:"c"`
 	Mirror  int        `json:"r"`
+	Wide    []float64  `json:"w,omitempty"`
 }
 
 type modelClass struct {
@@ -112,6 +113,71 @@ func checkShape(b []byte, surfaces int) error {
 	return nil
 }
 
+func inFolder(z *zip.ReadCloser, dir string) map[string]*zip.File {
+	files := map[string]*zip.File{}
+	for _, f := range z.File {
+		if name, found := strings.CutPrefix(strings.ReplaceAll(f.Name, `\`, "/"), dir+"/"); found {
+			files[name] = f
+		}
+	}
+	return files
+}
+
+// checked copies files of a package that are what they should be.
+type checked struct {
+	files map[string]*zip.File
+	to    string
+	total int
+}
+
+// take copies a file. A broken one is left out, only a full disk ends it all.
+func (c *checked) take(name, end string, most int64, check func([]byte) error) (bool, error) {
+	if c.files[name] == nil || !modelFile.MatchString(name) || !strings.HasSuffix(name, end) || c.total > 1<<30 {
+		return false, nil
+	}
+	b, err := readZipped(c.files[name], most)
+	if err == nil {
+		err = check(b)
+	}
+	if err != nil {
+		log.Printf("models: %s: %v", name, err)
+		return false, nil
+	}
+	c.total += len(b)
+	return true, os.WriteFile(filepath.Join(c.to, name), b, 0644)
+}
+
+func checkPicture(b []byte) error {
+	p, err := png.DecodeConfig(bytes.NewReader(b))
+	if err == nil && (p.Width < 1 || p.Height < 1 || p.Width > 4096 || p.Height > 4096) {
+		err = errors.New("the picture is too large")
+	}
+	return err
+}
+
+// surfaces copies the pictures of surfaces and forgets the names of those that are not there.
+func (c *checked) surfaces(list []modelSurface) error {
+	for i := range list {
+		for _, name := range []*string{&list[i].Texture, &list[i].Mask} {
+			if *name == "" || c.done(*name) {
+				continue
+			}
+			good, err := c.take(*name, ".png", 32<<20, checkPicture)
+			if err != nil {
+				return err
+			}
+			if !good {
+				*name = ""
+			}
+		}
+	}
+	return nil
+}
+
+func (c *checked) done(name string) bool {
+	return modelFile.MatchString(name) && isFile(filepath.Join(c.to, name))
+}
+
 // takeModels replaces the shapes by those in a package. Without any in it the older ones stay.
 func (m *mods) takeModels(pkg string) (int, error) {
 	z, err := zip.OpenReader(pkg)
@@ -119,12 +185,7 @@ func (m *mods) takeModels(pkg string) (int, error) {
 		return 0, err
 	}
 	defer z.Close()
-	files := map[string]*zip.File{}
-	for _, f := range z.File {
-		if name, found := strings.CutPrefix(strings.ReplaceAll(f.Name, `\`, "/"), modelDir+"/"); found {
-			files[name] = f
-		}
-	}
+	files := inFolder(z, modelDir)
 	if files[modelMap] == nil {
 		return 0, nil
 	}
@@ -145,49 +206,14 @@ func (m *mods) takeModels(pkg string) (int, error) {
 	if err := os.MkdirAll(tmp, 0755); err != nil {
 		return 0, err
 	}
-	total := 0
-	// take copies a file. A broken one is left out, only a full disk ends it all.
-	take := func(name, end string, check func([]byte) error) (bool, error) {
-		if files[name] == nil || !modelFile.MatchString(name) || !strings.HasSuffix(name, end) || total > 1<<30 {
-			return false, nil
-		}
-		b, err := readZipped(files[name], 32<<20)
-		if err == nil {
-			err = check(b)
-		}
-		if err != nil {
-			log.Printf("models: %s: %v", name, err)
-			return false, nil
-		}
-		total += len(b)
-		return true, os.WriteFile(filepath.Join(tmp, name), b, 0644)
-	}
-	picture := func(b []byte) error {
-		p, err := png.DecodeConfig(bytes.NewReader(b))
-		if err == nil && (p.Width < 1 || p.Height < 1 || p.Width > 4096 || p.Height > 4096) {
-			err = errors.New("the picture is too large")
-		}
-		return err
-	}
-	for i := range list.Materials {
-		x := &list.Materials[i]
-		for _, name := range []*string{&x.Texture, &x.Mask} {
-			if *name == "" {
-				continue
-			}
-			good, err := take(*name, ".png", picture)
-			if err != nil {
-				return 0, err
-			}
-			if !good {
-				*name = ""
-			}
-		}
+	c := &checked{files: files, to: tmp}
+	if err := c.surfaces(list.Materials); err != nil {
+		return 0, err
 	}
 	for class, x := range list.Classes {
 		good := iconClass.MatchString(class)
 		if good {
-			if good, err = take(x.File, ".bin", func(b []byte) error { return checkShape(b, len(list.Materials)) }); err != nil {
+			if good, err = c.take(x.File, ".bin", 32<<20, func(b []byte) error { return checkShape(b, len(list.Materials)) }); err != nil {
 				return 0, err
 			}
 		}
@@ -205,20 +231,30 @@ func (m *mods) takeModels(pkg string) (int, error) {
 	return len(list.Classes), replaceDir(tmp, m.models())
 }
 
+func fileVersion(name string) string {
+	f, err := os.Stat(name)
+	if err != nil {
+		return ""
+	}
+	return strconv.FormatInt(f.ModTime().UnixNano(), 36)
+}
+
 func (s *server) getModels(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	list, version := modelList{Materials: []modelSurface{}, Classes: map[string]modelClass{}}, ""
 	name := filepath.Join(s.mods.models(), modelMap)
 	if b, err := os.ReadFile(name); err == nil && json.Unmarshal(b, &list) == nil {
-		if f, err := os.Stat(name); err == nil {
-			version = strconv.FormatInt(f.ModTime().UnixNano(), 36)
-		}
+		version = fileVersion(name)
 	}
 	replyPacked(w, r, map[string]any{"materials": list.Materials, "classes": list.Classes, "version": version})
 }
 
 func (s *server) getModel(w http.ResponseWriter, r *http.Request, _ *Admin) {
+	sendModel(w, r, s.mods.models())
+}
+
+func sendModel(w http.ResponseWriter, r *http.Request, dir string) {
 	name := r.URL.Query().Get("name")
-	path := filepath.Join(s.mods.models(), name)
+	path := filepath.Join(dir, name)
 	if !modelFile.MatchString(name) || !isFile(path) {
 		fail(w, http.StatusNotFound, "not_a_picture")
 		return

@@ -149,8 +149,11 @@ package and to your server, they belong to the game and are not in this reposito
 FactoryAdmin shows names without pictures. Its log is `result\3-icons.log`.
 
 In the same step it takes **shapes and surfaces of buildings** for the 3D map, which may take several minutes and makes the package
-larger. Its log is `result\4-models.log`. When it fails, the 3D map draws simple shapes. Then it writes into `result\5-map.log` how the map
-of the game is stored, only names and numbers. It is needed for the real landscape in one of the next versions.
+larger. Its log is `result\4-models.log`. When it fails, the 3D map draws simple shapes.
+
+At the end it takes the landscape: ground with its kinds of soil, rocks, arches, caves, trees and water. It reads the whole map of the game,
+so the first time it may take up to an hour. The log is `result\5-land.log`. When it fails, the 3D map draws the landscape that the mod has
+measured. Like the pictures and shapes it stays in your package and on your server, never in FactoryAdmin.
 
 At the end it says *Done*. The package is `result\FactoryAdminLive.zip`, the logs are next to it.
 
@@ -212,6 +215,7 @@ Do not delete the folder of the project, the engine, Visual Studio and Wwise, al
 | *Action paths are longer than 260 characters* | Move the project into a folder with a shorter path |
 | The build fails | The script names the log to look into or to send. Logs contain the name of your Windows account in paths |
 | There are no pictures | The game has to be installed on the computer with the script, or give its folder with `-Game`. The log is `result\3-icons.log`, the next run tries it again |
+| The 3D map has no rocks and trees | Look into **Layers**. If they are not there, the package has no landscape, the log is `result\5-land.log` |
 | The 3D map has only boxes and cylinders | Look into **Layers**, **Buildings as in the game**. If it is not there, the package has no shapes, the log is `result\4-models.log` |
 | The map shows water or land wrongly | Stand near it in the game, open the menu of that place on the map and choose **What is at this place?** |
 | *This build is for a newer version of the game* | Update the game server first, then upload the package again |

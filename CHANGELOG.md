@@ -1,5 +1,18 @@
 # Changes
 
+## 1.8.0 (2026-12-29)
+
+Run `mod/build.ps1` again and upload the package on the page **Updates**. Without it the map looks the same as before.
+
+* The landscape of the 3D map comes from the files of the game: ground every 2 metres with its kinds of soil, rocks, arches, overhangs, caves,
+  trees and water. The script takes it out of the game installed on your computer, the whole map at once, nothing has to be measured
+* What is drawn depends on how large it looks. On a slower graphics card there is less of it
+* No trees are drawn where the factory stands
+* **Layers** can turn off rocks and trees. The flat map has the colours of the ground too
+* Without the landscape in the package the measured one is drawn as before
+* Buildings that were grey get their surfaces, and near ones no longer turn into a rough hull. This was a mistake in the script
+* A backup of FactoryAdmin contains the landscape too
+
 ## 1.7.0 (2026-12-29)
 
 Run `mod/build.ps1` again and upload the package on the page **Updates**. Without it the map looks the same as before.

@@ -352,6 +352,11 @@ func (s *server) uploadMod(w http.ResponseWriter, r *http.Request, a *Admin) {
 					log.Printf("models: shapes of %d buildings", n)
 					s.hub.broadcast("models", nil)
 				}
+				found, err := s.mods.takeWorld(filepath.Join(dir, ref+".zip"))
+				logErr("land", err)
+				if found {
+					s.hub.broadcast("land", nil)
+				}
 			}
 		}
 		os.Remove(tmp)

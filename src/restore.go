@@ -487,6 +487,11 @@ func (b *backups) restore(ctx context.Context, file, password, by string, app, g
 				log.Printf("backup: the shapes of buildings are not restored: %v", err)
 			}
 		}
+		if p := filepath.Join(in, "app/land"); isFile(filepath.Join(p, worldMap)) {
+			if err := restoreFiles(p, b.srv.mods.world(), worldMap, modelFile); err != nil {
+				log.Printf("backup: the landscape is not restored: %v", err)
+			}
+		}
 		if p := filepath.Join(in, "app/map-picture"); isFile(p) {
 			if err := copyFile(p, mapPicture); err != nil {
 				log.Printf("backup: the picture of the map is not restored: %v", err)

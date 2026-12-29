@@ -39,7 +39,9 @@ void main() {
 }`;
 
 const modelsOn = () => !!MODELS.classes && !M.off.has('models');
-const modelUrl = (name) => `api/models/file?name=${encodeURIComponent(name)}&v=${MODELS.version}`;
+/** What belongs to the landscape has land/ before its name. */
+const modelSource = (name) => name.startsWith('land/') ? WILD : MODELS;
+const modelUrl = (name) => name.startsWith('land/') ? `api/land/file?name=${encodeURIComponent(name.slice(5))}&v=${WILD.version}` : `api/models/file?name=${encodeURIComponent(name)}&v=${MODELS.version}`;
 
 async function loadModels() {
   const d = await api('models'), any = Object.keys(d.classes || {}).length > 0; if (d.version === MODELS.version && any === !!MODELS.classes) return;
@@ -58,11 +60,11 @@ function startModels(gl, program) {
 
 /** At most a few files at once, the rest waits for its turn. */
 function fetchModel(name, done) {
-  const version = MODELS.version, gl = G3.gl, next = () => { while (MODELS.busy < 8 && MODELS.wait.length) MODELS.wait.shift()(); };
+  const from = modelSource(name), version = from.version, gl = G3.gl, next = () => { while (MODELS.busy < 8 && MODELS.wait.length) MODELS.wait.shift()(); };
   // surfaces go first, they belong to shapes that are already seen
   MODELS.wait[done.blob ? 'unshift' : 'push'](() => {
     MODELS.busy++; fetch(modelUrl(name), {credentials: 'same-origin'}).then((r) => { if (!r.ok) throw new Error(name + ': ' + r.status); return done.blob ? r.blob().then((b) => createImageBitmap(b, {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})) : r.arrayBuffer(); })
-      .then((b) => { if (version === MODELS.version && gl === G3.gl && !gl.isContextLost()) { done.then(b); MODELS.changed = true; ask3D(); } }).catch((e) => console.warn(e)).finally(() => { MODELS.busy--; next(); });
+      .then((b) => { if (version === from.version && gl === G3.gl && !gl.isContextLost()) { done.then(b); from.changed = true; ask3D(); } }).catch((e) => console.warn(e)).finally(() => { MODELS.busy--; next(); });
   });
   next();
 }

@@ -4,6 +4,7 @@
 //
 //     pictures GAME CONTENT TARGET ENGINE    all of them; CONTENT is the folder Content of the modding project
 //     pictures GAME CONTENT TARGET ENGINE models    shapes and surfaces of buildings, see Models.cs
+//     pictures GAME CONTENT TARGET ENGINE land    the landscape, see Land.cs
 //     pictures GAME CONTENT - ENGINE map    how the map is stored, see Survey.cs
 //     pictures GAME PATH FILE.png ENGINE     a single one, to find out why it is missing
 
@@ -17,7 +18,6 @@ using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.MappingsProvider;
-using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Misc;
@@ -26,7 +26,7 @@ using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Textures;
 
-if (args.Length != 4 && !(args.Length == 5 && args[4] is "models" or "map"))
+if (args.Length != 4 && !(args.Length == 5 && args[4] is "models" or "map" or "land"))
 {
     Console.WriteLine("Usage: pictures GAME CONTENT TARGET ENGINE");
     return 2;
@@ -43,7 +43,7 @@ if (!Directory.Exists(paks) || !File.Exists(names))
 OodleHelper.Initialize(Path.Combine(AppContext.BaseDirectory, OodleHelper.OodleFileName));
 var custom = CustomVersions(Path.Combine(game, "CommunityResources", "CustomVersions.json"));
 var types = new List<(string Name, ITypeMappingsProvider Types)>();
-foreach (var (name, read) in new (string, Func<ITypeMappingsProvider>)[] { ("FactoryGame.usmap", () => new FileUsmapTypeMappingsProvider(names)), ("source of the engine", () => new TextureTypes(args[3])) })
+foreach (var (name, read) in new (string, Func<ITypeMappingsProvider>)[] { ("FactoryGame.usmap", () => new GameTypes(names)), ("source of the engine", () => new TextureTypes(args[3])) })
 {
     try
     {
@@ -84,7 +84,8 @@ if (args.Length == 5)
 {
     ObjectTypeRegistry.RegisterClass("StaticMesh", typeof(GameMesh));
     GameMesh? Shape(string path) => provider.TryLoadPackage($"FactoryGame/Content/FactoryGame/{path}.uasset", out var p) ? p.GetExports().OfType<GameMesh>().FirstOrDefault(x => x.Levels.Length > 0) : null;
-    return new Models(Shape, args[1], target, (path, side) => Surface(path, side), Masks).Take();
+    var models = new Models(Shape, args[1], target, Surface, Masks);
+    return args[4] == "land" ? new Land(provider, models, target, path => Layers(path, 256)?[0], Png).Take() : models.Take();
 }
 var known = new SortedDictionary<string, string>(StringComparer.Ordinal);
 var done = new Dictionary<string, string>();
@@ -201,7 +202,11 @@ CTexture[]? Layers(string path, int side)
         var options = new ExportOptions();
         foreach (var x in package.GetExports())
         {
-            if (x is UTexture2DArray many) return many.DecodeTextureArray(options)?.Select(l => Smaller(l, side)).ToArray();
+            if (x is UTexture2DArray many)
+            {
+                if (many.DecodeTextureArray(options) is { } all) return all.Where(l => l != null).Select(l => Smaller(l, side)).ToArray();
+                Console.WriteLine($"{path}: {many.Format}, {many.PlatformData.Mips.Length} sizes, {many.PlatformData.GetNumSlices()} layers, no data");
+            }
             if (x is UTexture2D one && (one.Decode(side, options) ?? one.Decode(options)) is { } picture) return [Smaller(picture, side)];
         }
         return null;
@@ -213,9 +218,28 @@ CTexture[]? Layers(string path, int side)
     }
 }
 
+// The nine surfaces of factories are also there one by one. What is missing gets its usual colour.
+CTexture[]? Collected(string path, int side)
+{
+    if (!path.EndsWith("/TX2D_FactoryBase_BC")) return null;
+    Console.WriteLine($"{path}: its layers are put together");
+    byte[] shades = [235, 235, 60, 235, 150, 235, 165, 45, 200];
+    return new[] { "PaintedMetal", "Composite", "Rubber", "PaintedMetal", "GreyMetal", "Plastic", "Steel", "DarkMetal", "Factory_Special" }.Select((name, n) =>
+    {
+        var data = new byte[side * side * 4];
+        var one = Layers($"{path[..path.LastIndexOf('/')]}/TX_{name}_BC", side)?[0];
+        for (int i = 0; i < side * side; i++)
+        {
+            int from = one == null ? 0 : (i / side * one.Height / side * one.Width + i % side * one.Width / side) * 4;
+            for (int c = 0; c < 4; c++) data[i * 4 + c] = one == null ? c == 3 ? (byte)255 : shades[n] : one.Data[from + c];
+        }
+        return new CTexture(side, side, EPixelFormat.PF_R8G8B8A8, data);
+    }).ToArray();
+}
+
 byte[]? Surface(string path, int side)
 {
-    if (Layers(path, side) is not { Length: > 0 } layers) return null;
+    if ((Layers(path, side) ?? Collected(path, side)) is not { Length: > 0 } layers) return null;
     int w = layers[0].Width, h = layers[0].Height;
     var data = new byte[w * h * 3 * layers.Length];
     for (int n = 0; n < layers.Length; n++)
@@ -229,6 +253,7 @@ byte[]? Surface(string path, int side)
 // colours: up to a quarter is the second paint, up to a half the first one.
 byte[]? Masks(string path, string colour, bool old)
 {
+    if (colour == "holes") return Layers(path, 512)?[0] is { } leaf ? Png(leaf.Width, leaf.Height, 4, leaf.Data) : null;
     var alpha = old ? Layers(colour, 256)?[0] : null;
     var masks = path == colour ? null : Layers(path, 256)?[0];
     if ((alpha ?? masks) is not { } size) return null;
@@ -317,8 +342,13 @@ static byte[] ToPng(CTexture picture)
 static byte[] Png(int width, int height, int colours, byte[] data)
 {
     int line = width * colours + 1;
-    var points = new byte[line * height]; // every line begins with a zero, which means no filter
-    for (int y = 0; y < height; y++) Array.Copy(data, y * (line - 1), points, y * line + 1, line - 1);
+    var points = new byte[line * height]; // every line begins with its filter, zero means none
+    for (int y = 0; y < height; y++)
+    {
+        if (width < 2000) { Array.Copy(data, y * (line - 1), points, y * line + 1, line - 1); continue; }
+        points[y * line] = 1; // differences from the left neighbour make large pictures smaller
+        for (int i = 0; i < line - 1; i++) points[y * line + 1 + i] = (byte)(data[y * (line - 1) + i] - (i < colours ? 0 : data[y * (line - 1) + i - colours]));
+    }
     var head = new byte[13];
     BinaryPrimitives.WriteInt32BigEndian(head, width);
     BinaryPrimitives.WriteInt32BigEndian(head.AsSpan(4), height);
