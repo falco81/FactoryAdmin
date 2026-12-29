@@ -112,19 +112,27 @@ void main() {
   if (!wet && q != p) z -= 4.0 + float(step) * 3.0;
   w = vec3(field.xy + vec2(i) * field.z, z) - eye; gl_Position = view * vec4(w, 1);
 }`;
+/** The same water in the land that is known and on the open sea around it, or there would be a line between them. */
+const WATER = `vec4 water(vec2 g, vec3 w, float deep) {
+  float far = length(w); vec2 r = vec2(noise(g * 0.5) - 0.5, noise(g * 0.5 + 40.0) - 0.5) * 0.12 * clamp(1.2 - far * 0.002, 0.0, 1.0); vec3 k = normalize(vec3(r, 1)), to = normalize(-w); float f = 0.06 + 0.7 * pow(1.0 - max(dot(k, to), 0.0), 4.0);
+  vec3 c = mix(vec3(0.16, 0.5, 0.52), vec3(0.04, 0.2, 0.32), 1.0 - exp(-deep * 0.12)) * (0.55 + 0.45 * lit(w, vec3(0, 0, 1))), up = reflect(-to, k); up.z = abs(up.z);
+  c = mix(c, heaven(up), f) + pow(max(dot(k, normalize(to + SUN)), 0.0), 220.0) * vec3(1.0, 0.9, 0.7) * 0.7 / (1.0 + far * 0.0006);
+  return vec4(haze(c, w), mix(0.45, 0.97, 1.0 - exp(-deep * 0.35)));
+}
+// how much the bottom is unknown, and how much of the sea is seen: its end is not a straight line
+vec2 seaAt(sampler2D sea, vec2 g, vec4 around) { vec2 bend = (vec2(noise(g * 0.0011), noise(g * 0.0011 + 70.0)) - 0.5) * 1100.0 + (vec2(noise(g * 0.0045), noise(g * 0.0045 + 30.0)) - 0.5) * 260.0; return vec2(texture(sea, (g - around.xy) / around.zw).r, texture(sea, (g + bend - around.xy) / around.zw).g); }`;
 const LAND_F = `#version 300 es
-precision highp float; precision highp int; precision highp sampler2DArray; in vec3 w, n; in float none, deep, rim; uniform bool wet, there, plain, soil; uniform sampler2D picture, slopes, ground; uniform sampler2DArray kinds; uniform vec4 box, field; uniform vec3 means[24]; out vec4 frag;
+precision highp float; precision highp int; precision highp sampler2DArray; in vec3 w, n; in float none, deep, rim; uniform bool wet, there, plain, soil; uniform sampler2D picture, slopes, ground, sea; uniform vec4 around; uniform float height; uniform bool open; uniform sampler2DArray kinds; uniform vec4 box, field; uniform vec3 means[24]; out vec4 frag;
 ${LIGHT}
+${WATER}
 void main() {
   if (none > 0.001) discard;
   if (plain) { frag = vec4(0); return; }
   vec2 g = w.xy + eye.xy; vec3 m = normalize(n); float far = length(w);
   if (wet) {
     if (deep <= 0.0) discard;
-    vec2 r = vec2(noise(g * 0.5) - 0.5, noise(g * 0.5 + 40.0) - 0.5) * 0.12 * clamp(1.2 - far * 0.002, 0.0, 1.0); vec3 k = normalize(vec3(r, 1)), to = normalize(-w); float f = 0.06 + 0.7 * pow(1.0 - max(dot(k, to), 0.0), 4.0);
-    vec3 c = mix(vec3(0.16, 0.5, 0.52), vec3(0.04, 0.2, 0.32), 1.0 - exp(-deep * 0.12)) * (0.55 + 0.45 * lit(w, vec3(0, 0, 1))), up = reflect(-to, k); up.z = abs(up.z);
-    c = mix(c, heaven(up), f) + pow(max(dot(k, normalize(to + SUN)), 0.0), 220.0) * vec3(1.0, 0.9, 0.7) * 0.7;
-    frag = vec4(haze(c, w), mix(0.45, 0.93, 1.0 - exp(-deep * 0.35))); return;
+    float d = deep, seen = 1.0; if (open && abs(w.z + eye.z - height) < 1.5) { vec2 o = seaAt(sea, g, around); d = mix(d, 60.0, o.r * o.r); seen = smoothstep(0.0, 1.0, o.g); } // where nobody knows the bottom, the sea is deep
+    vec4 c = water(g, w, d); frag = vec4(c.rgb, c.a * seen); return;
   }
   if (soil) { // what lies there in the game: a colour for each point, and near also the texture of its kind
     vec2 at = (g - field.xy) / field.z, uv = (at + 0.5) / field.w; vec2 s = texture(slopes, uv).rg; m = normalize(vec3(s, sqrt(max(0.02, 1.0 - dot(s, s))))); vec3 c = texture(ground, uv).rgb;
@@ -200,7 +208,7 @@ async function loadScene() {
     if (r.status === 204) return;
     if (!r.ok) throw new Error(t('d3_fail'));
     const b = await r.arrayBuffer(), size = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, size)));
-    G3.block = new Uint8Array(b, 4 + size); G3.values = new Float32Array(b, 4 + size); G3.stamp = head.stamp; G3.pick = null;
+    G3.block = new Uint8Array(b, 4 + size); G3.values = new Float32Array(b, 4 + size); G3.stamp = head.stamp; G3.phase = head.phase; G3.pick = null;
     let from = 0; G3.groups = head.groups.map((g) => { const o = {cls: g.c, kind: g.k, plan: g.l ? (/Conveyor/.test(g.c) ? 3 : 0) : g.k === 'floor' ? 1 : g.k === 'wall' ? 2 : 0, count: g.n, from, shape: shapeOf(g.c, g.l), way: !!g.l}; from += g.n; return o; }); G3.count = from;
     findGround(); if (!G3.placed) placeCamera();
     if (G3.gl) sendBlock();
@@ -228,7 +236,7 @@ function camera() {
   const right = [-Math.sin(G3.yaw), Math.cos(G3.yaw), 0], up = cross3(front, right); // the axes of the game are left-handed
   G3.eye = sub3(G3.at, front.map((x) => x * G3.far));
   const land = landShown() ? landHeight(G3.eye[0], G3.eye[1]) : null; if (land !== null && G3.eye[2] < land + 1.5 && G3.at[2] > land - 3) G3.eye[2] = land + 1.5; // not under the ground
-  const f = 1 / Math.tan(0.42), a = H / W, near = Math.max(0.2, G3.far * 0.02), end = 16000;
+  const f = 1 / Math.tan(0.42), a = H / W, near = Math.max(0.2, G3.far * 0.02), end = 60000;
   const r = right.map((x) => x * f * a), u = up.map((x) => x * f), A = (end + near) / (end - near), B = -2 * end * near / (end - near);
   G3.front = front; G3.right = right; G3.up = up;
   G3.view = new Float32Array([r[0], u[0], front[0] * A, front[0], r[1], u[1], front[1] * A, front[1], r[2], u[2], front[2] * A, front[2], 0, 0, B, 0]);
@@ -340,13 +348,17 @@ function drawParts(mode) {
     for (const g of G3.groups) if (!hidden(g) && g.model && g.model.n[2]) draw(g.shape, g.model.from[2], g.model.n[2], -1, g.plan, 28, mode ? null : toneOf(g.model.s));
     gl.disableVertexAttribArray(4); gl.vertexAttribI4ui(4, 0, 0, 0, 0);
   }
+  G3.alive = [];
   if (lively.length) {
     const b = new ArrayBuffer(lively.length * 24), v = new DataView(b);
     lively.forEach((m, i) => { const [x, y, z, r] = m.now; [x, y, z, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); v.setInt16(i * 24 + 20, Math.sin(r / 2) * 32767, true); v.setInt16(i * 24 + 22, Math.cos(r / 2) * 32767, true); });
     gl.bindBuffer(gl.ARRAY_BUFFER, G3.lively); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW);
-    lively.forEach((m, i) => draw(shapeOf(MACHINES[(m.thing.c || '').replace(/_C$/, '')] ? m.thing.c : m.thing.kind === 'train' ? 'BP_Locomotive_C' : m.thing.kind === 'drone' ? 'BP_DroneTransport_C' : 'BP_Truck_C'), i, 1, (G3.count || 0) + 1 + i));
+    lively.forEach((m, i) => {
+      const own = (m.thing.c || '').replace(/_C$/, ''), cls = MACHINES[own] || MODELS.classes && MODELS.classes[own] ? own + '_C' : m.thing.kind === 'train' ? 'BP_Locomotive_C' : m.thing.kind === 'drone' ? 'BP_DroneTransport_C' : 'BP_Truck_C', id = (G3.count || 0) + 1 + i, s = modelsOn() && !m.thing.client ? modelOf(cls) : null;
+      if (s && !s.lods) askShape(s); if (s && s.lods && s.lods.length) G3.alive.push([s, i, id]); else draw(shapeOf(cls), i, 1, id);
+    });
   }
-  if (real) { drawModels(mode, hidden); gl.useProgram(p); gl.bindVertexArray(G3.vao); }
+  if (real || G3.alive.length) { drawModels(mode, hidden); gl.useProgram(p); gl.bindVertexArray(G3.vao); }
   if (!mode && G3.pick) { // the chosen part shines through the others
     const i = G3.pick, g = G3.groups.find((x) => i >= x.from && i < x.from + x.count);
     if (g && real && g.model) {

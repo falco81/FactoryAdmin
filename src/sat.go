@@ -101,6 +101,7 @@ type Game struct {
 	mu       sync.RWMutex
 	info     GameInfo
 	clients  []Client
+	links    map[string]string // accounts that belong to another player
 	nextID   uint32
 	token    string
 	frmAuth  string
@@ -993,7 +994,7 @@ func (l *logReader) joined(name string) {
 	g.mu.Lock()
 	j.client = g.nextID
 	g.nextID++
-	c := Client{ID: j.client, Name: name, IP: hostOnly(j.addr), Account: j.account, Key: playerKey(j.account, name), Since: time.Now().UTC()}
+	c := Client{ID: j.client, Name: name, IP: hostOnly(j.addr), Account: j.account, Key: g.keyOf(j.account, name), Since: time.Now().UTC()}
 	g.clients = append(g.clients, c)
 	g.mu.Unlock()
 	g.hub.markState()

@@ -109,7 +109,7 @@ func (s *server) routes() http.Handler {
 		"GET /api/messages": s.getMessages, "POST /api/messages": s.postMessages, "GET /api/rules": s.getRules, "POST /api/rules": s.postRules,
 		"GET /api/players": s.getHistoryPlayers, "GET /api/players/one": s.getHistoryPlayer, "GET /api/players/search": s.getHistorySearch,
 		"GET /api/players/record": s.getHistoryRecord, "GET /api/players/around": s.getHistoryAround, "GET /api/players/file": s.getHistoryFile,
-		"POST /api/players": s.postHistory, "POST /api/players/role": s.postRole, "POST /api/players/kind": s.postRoleKind, "POST /api/players/powers": s.postPowers, "POST /api/players/tag": s.postBadges,
+		"POST /api/players": s.postHistory, "POST /api/players/role": s.postRole, "POST /api/players/kind": s.postRoleKind, "POST /api/players/powers": s.postPowers, "POST /api/players/link": s.postLink, "POST /api/players/tag": s.postBadges,
 		"GET /api/admins": s.getAdmins, "POST /api/admins": s.postAdmin, "POST /api/profile": s.postProfile,
 		"GET /api/update": s.getUpdate, "POST /api/update": s.postUpdate,
 		"GET /api/backups": s.getBackups, "POST /api/backups": s.postBackups, "POST /api/backups/upload": s.uploadBackup, "GET /api/backups/file": s.downloadBackup,

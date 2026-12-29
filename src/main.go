@@ -194,7 +194,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	defer quit()
 	s := newServer(cfg, db)
 	s.quit = quit
-	if err := errors.Join(s.messages.load(), s.rules.load(), s.loadKinds(), s.loadRoles(), s.loadBadges(), s.powers.load(), s.loadMeta()); err != nil {
+	if err := errors.Join(s.messages.load(), s.rules.load(), s.loadKinds(), s.loadRoles(), s.loadLinks(), s.loadBadges(), s.powers.load(), s.loadMeta()); err != nil {
 		return err
 	}
 	s.game.onChat = s.recordChat

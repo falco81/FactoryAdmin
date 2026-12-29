@@ -249,19 +249,20 @@ func (s *store) forgetOld() error {
 /* ---- web interface ---- */
 
 type pastPlayer struct {
-	Key     string    `json:"key"`
-	Name    string    `json:"name"`
-	Names   []string  `json:"names"`
-	IP      string    `json:"ip"`
-	IPs     []string  `json:"ips"`
-	Visits  int       `json:"visits"`
-	Seconds int64     `json:"seconds"`
-	Lines   int       `json:"lines"`
-	First   time.Time `json:"first"`
-	Last    time.Time `json:"last"`
-	Note    string    `json:"note"`
-	Role    string    `json:"role"`
-	Account string    `json:"account"`
+	Key      string    `json:"key"`
+	Name     string    `json:"name"`
+	Names    []string  `json:"names"`
+	IP       string    `json:"ip"`
+	IPs      []string  `json:"ips"`
+	Visits   int       `json:"visits"`
+	Seconds  int64     `json:"seconds"`
+	Lines    int       `json:"lines"`
+	First    time.Time `json:"first"`
+	Last     time.Time `json:"last"`
+	Note     string    `json:"note"`
+	Role     string    `json:"role"`
+	Account  string    `json:"account"`
+	Accounts []string  `json:"accounts"` // the latest first
 
 	Warnings []shownWarning `json:"warnings"`
 }
@@ -276,7 +277,7 @@ func (s *store) pastPlayers() ([]*pastPlayer, error) {
 		}
 		p := byKey[key]
 		if p == nil {
-			p = &pastPlayer{Key: key, Names: []string{}, IPs: []string{}}
+			p = &pastPlayer{Key: key, Names: []string{}, IPs: []string{}, Accounts: []string{}}
 			byKey[key] = p
 			list = append(list, p)
 		}
@@ -295,14 +296,14 @@ func (s *store) pastPlayers() ([]*pastPlayer, error) {
 		}
 		return rows.Err()
 	}
-	err := each(`SELECT pubkey,COUNT(*),MIN(started),MAX(IFNULL(ended,seen)),SUM(TIMESTAMPDIFF(SECOND,started,IFNULL(ended,seen))),MAX(account) FROM visits GROUP BY pubkey`, func(r *sql.Rows) error {
+	err := each(`SELECT pubkey,COUNT(*),MIN(started),MAX(IFNULL(ended,seen)),SUM(TIMESTAMPDIFF(SECOND,started,IFNULL(ended,seen))) FROM visits GROUP BY pubkey`, func(r *sql.Rows) error {
 		var key string
 		var x pastPlayer
-		if err := r.Scan(&key, &x.Visits, &x.First, &x.Last, &x.Seconds, &x.Account); err != nil {
+		if err := r.Scan(&key, &x.Visits, &x.First, &x.Last, &x.Seconds); err != nil {
 			return err
 		}
 		p := get(key)
-		p.Visits, p.First, p.Last, p.Seconds, p.Account = x.Visits, x.First, x.Last, x.Seconds, x.Account
+		p.Visits, p.First, p.Last, p.Seconds = x.Visits, x.First, x.Last, x.Seconds
 		return nil
 	})
 	if err != nil {
@@ -324,6 +325,21 @@ func (s *store) pastPlayers() ([]*pastPlayer, error) {
 		if !slices.Contains(p.IPs, ip) {
 			p.IPs = append(p.IPs, ip)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = each(`SELECT pubkey,account FROM visits WHERE account<>'' GROUP BY pubkey,account ORDER BY MAX(id) DESC`, func(r *sql.Rows) error {
+		var key, account string
+		if err := r.Scan(&key, &account); err != nil {
+			return err
+		}
+		p := get(key)
+		if p.Account == "" {
+			p.Account = account
+		}
+		p.Accounts = append(p.Accounts, account)
 		return nil
 	})
 	if err != nil {
@@ -496,6 +512,11 @@ func (s *server) getHistoryPlayers(w http.ResponseWriter, r *http.Request, _ *Ad
 		oops(w, err)
 		return
 	}
+	links, err := s.db.accountLinks()
+	if err != nil {
+		oops(w, err)
+		return
+	}
 	warned := s.rules.warningsNow()
 	for _, p := range list {
 		if p.Warnings = warned[p.Key]; p.Warnings == nil {
@@ -504,7 +525,7 @@ func (s *server) getHistoryPlayers(w http.ResponseWriter, r *http.Request, _ *Ad
 	}
 	var lines, visits int64
 	s.db.db.QueryRow(`SELECT (SELECT COUNT(*) FROM chat),(SELECT COUNT(*) FROM visits)`).Scan(&lines, &visits)
-	reply(w, map[string]any{"players": list, "days": s.db.historyDays(), "lines": lines, "visits": visits, "blocks": s.blocks.list(false), "tags": s.badges.all(), "kinds": s.roles.list(), "powers": s.powers.all()})
+	reply(w, map[string]any{"players": list, "days": s.db.historyDays(), "lines": lines, "visits": visits, "blocks": s.blocks.list(false), "tags": s.badges.all(), "kinds": s.roles.list(), "powers": s.powers.all(), "links": links})
 }
 
 func (s *server) getHistoryPlayer(w http.ResponseWriter, r *http.Request, _ *Admin) {
@@ -645,6 +666,7 @@ func (s *server) postHistory(w http.ResponseWriter, r *http.Request, a *Admin) {
 			s.rules.pardon(in.Key)
 		}
 		h.again(func(v *visit) bool { return v.key == ownKey(in.Key) })
+		s.forgetLinks()
 		s.log(a, "history_player", "%s", in.Key[:min(8, len(in.Key))])
 	case "chat":
 		run(`DELETE FROM chat`)
@@ -656,6 +678,7 @@ func (s *server) postHistory(w http.ResponseWriter, r *http.Request, a *Admin) {
 		run(`UPDATE players SET note=''`)
 		s.rules.pardon("")
 		h.again(func(*visit) bool { return true })
+		s.forgetLinks()
 		s.log(a, "history_all", "")
 	case "days":
 		if !slices.Contains([]int{0, 7, 30, 90, 180, 365, 730}, in.Days) {

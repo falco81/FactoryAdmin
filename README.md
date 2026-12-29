@@ -16,7 +16,7 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 * **Overview**: server state, start, stop, restart, save, name and passwords of the server, development over 90 days
 * **Status**: performance of the game and of the server, with charts for up to 90 days and an export
 * **Players**: everybody who has ever been on the server, with visits, addresses, accounts, names, chat and incidents,
-  search, notes, own roles with tags, rights and powers in the game, warnings, kick, and bans with the broken rule, a reason and a length
+  search, notes, more accounts of one person joined into one player, own roles with tags, rights and powers in the game, warnings, kick, and bans with the broken rule, a reason and a length
 * **Factory**: power with circuits and switches, production and consumption of every item, machines, trains, vehicles,
   stock, unlocks. Machines and power switches can be switched from here
 * **World**: lists of buildings, stations, vehicles, signs, crates, with a way to the map

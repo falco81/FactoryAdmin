@@ -33,6 +33,7 @@ type sceneGroup struct {
 type sceneHead struct {
 	Stamp  int64        `json:"stamp"`
 	Groups []sceneGroup `json:"groups"`
+	Phase  string       `json:"phase"` // of the Space Elevator, the station over it grows with them
 }
 
 type sceneCache struct {
@@ -202,6 +203,9 @@ func packScene(w *world, stamp int64) []byte {
 		return !keys[i].light && keys[j].light
 	})
 	head := sceneHead{Stamp: stamp, Groups: []sceneGroup{}}
+	if w != nil {
+		head.Phase = w.Phase
+	}
 	for _, k := range keys {
 		kind := kindOf(k.class)
 		if k.light {

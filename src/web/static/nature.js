@@ -61,15 +61,33 @@ function joinLand(g, height, water) {
     const u0 = Math.floor(us[x]); let z = LAND.none; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const u = u0 + i, v = v0 + j; if (u >= 0 && v >= 0 && u < W && v < W && raw[v * W + u] > z) z = raw[v * W + u]; }
     w[k] = z === LAND.none ? z : Math.max(-32766, Math.min(32767, Math.round(z * 0.1 / unit)));
   } }
-  return {height: a, water: w, sea: openSea(raw)};
+  return {height: a, water: w, sea: openSea(raw, (x, y) => { const u = Math.round((x - g.x) / g.step), v = Math.round((y - g.y) / g.step); return u >= 0 && v >= 0 && u < n && v < n && height[v * n + u] > 0; })};
 }
 /** The open sea goes on behind the border of the world: a small map of where it is, one point for every 16 metres. */
-function openSea(raw) {
-  const W = MEASURED.side, n = W / 4, o = new Uint8Array(n * n), count = new Map();
+function openSea(raw, known) {
+  const W = MEASURED.side, n = W / 4, o = new Uint8Array(n * n), count = new Map(), cell = MEASURED.step * 4;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const z = raw[(y * 4 + 2) * W + x * 4 + 2]; if (z > -195 && z < -140) { o[y * n + x] = 255; count.set(z, (count.get(z) || 0) + 1); } }
   const spread = (from, step, most) => { let k = 0; while (k < most && !o[from + k * step]) k++; if (k < most) for (let i = 0; i < k; i++) o[from + i * step] = 255; };
   for (let y = 0; y < n; y++) { spread(y * n, 1, 45); spread(y * n + n - 1, -1, 22); } for (let x = 0; x < n; x++) { spread(x, n, 22); spread((n - 1) * n + x, -n, 22); }
-  const level = [...count].sort((a, b) => b[1] - a[1])[0]; return level ? {n, map: o, level: level[0] * 0.1 - 0.4} : null;
+  // a gap in the sea along the border is sea too, only the large one in the south is the end of the world
+  const land = new Uint8Array(n * n); for (let y = 0, k = 0; y < n; y++) for (let x = 0; x < n; x++, k++) land[k] = known(MEASURED.x + (x + 0.5) * cell, MEASURED.y + (y + 0.5) * cell) ? 1 : 0;
+  const rim = []; for (let i = 0; i < n - 1; i++) rim.push(i); for (let i = 0; i < n - 1; i++) rim.push(i * n + n - 1); for (let i = n - 1; i > 0; i--) rim.push((n - 1) * n + i); for (let i = n - 1; i > 0; i--) rim.push(i * n);
+  const empty = (k) => !o[k] && !land[k], outside = new Uint8Array(n * n), first = rim.findIndex((k) => !empty(k));
+  const flood = (from, mark) => { const l = from.filter(empty); l.forEach(mark); while (l.length) { const k = l.pop(), x = k % n; for (const [i, ok] of [[k - 1, x > 0], [k + 1, x < n - 1], [k - n, k >= n], [k + n, k < n * n - n]]) if (ok && empty(i) && !outside[i]) { mark(i); l.push(i); } } };
+  if (first >= 0) for (let i = 0; i < rim.length; i++) {
+    const at = (j) => rim[(first + j) % rim.length]; if (!empty(at(i))) continue; let j = i; while (j < rim.length && empty(at(j))) j++;
+    const gap = []; for (let k = i; k < j; k++) gap.push(at(k)); if (o[at(i - 1)] && o[at(j)] && gap.length < rim.length * 0.2) flood(gap, (k) => { o[k] = 255; }); i = j;
+  }
+  flood(rim, (k) => { outside[k] = 1; });
+  const level = [...count].sort((a, b) => b[1] - a[1])[0]; if (!level) return null;
+  // how near the sea without a known bottom is, and how far the hole behind the end of the world: there the sea goes over into the fog
+  const deep = new Float32Array(n * n).fill(1e6), hole = new Float32Array(n * n).fill(1e6), soft = new Uint8Array(n * n * 2);
+  for (let k = 0; k < n * n; k++) if (o[k] && !land[k]) deep[k] = 0; else if (outside[k]) hole[k] = 0;
+  const reach = (d) => { const near = (k, i, far) => { if (d[i] + far < d[k]) d[k] = d[i] + far; }, turn = (f) => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) f(x, y); }, D = cell * Math.SQRT2;
+    turn((x, y) => { const k = y * n + x; if (x) near(k, k - 1, cell); if (y) { near(k, k - n, cell); if (x) near(k, k - n - 1, D); if (x < n - 1) near(k, k - n + 1, D); } });
+    turn((a, b) => { const x = n - 1 - a, y = n - 1 - b, k = y * n + x; if (x < n - 1) near(k, k + 1, cell); if (y < n - 1) { near(k, k + n, cell); if (x < n - 1) near(k, k + n + 1, D); if (x) near(k, k + n - 1, D); } }); };
+  reach(deep); reach(hole); for (let k = 0; k < n * n; k++) { soft[k * 2] = 255 * Math.max(0, 1 - deep[k] / 420); soft[k * 2 + 1] = 255 * Math.min(1, hole[k] / 700); }
+  return {n, map: o, soft, level: level[0] * 0.1};
 }
 /** The sea for the flat map. */
 function seaPicture() {
@@ -77,21 +95,23 @@ function seaPicture() {
   const c = document.createElement('canvas'); c.width = c.height = s.n; const x = c.getContext('2d'), d = x.createImageData(s.n, s.n); s.map.forEach((v, i) => { if (v) d.data.set([26, 62, 88, 255], i * 4); }); x.putImageData(d, 0, 0); return s.picture = c;
 }
 const SEA_F = `#version 300 es
-precision highp float; precision highp int; precision highp isampler2D; in vec3 w; in vec2 uv; uniform isampler2D land; uniform sampler2D sea; uniform vec4 field, around; out vec4 frag;
+precision highp float; precision highp int; in vec3 w; in vec2 uv; uniform sampler2D sea; uniform vec4 around; out vec4 frag;
 ${LIGHT}
-bool dry(ivec2 i) { return min(i.x, i.y) >= 0 && max(i.x, i.y) < int(field.w) && texelFetch(land, i, 0).r > -32767; }
+${WATER}
 void main() {
-  vec2 g = w.xy + eye.xy; if (texture(sea, (g - around.xy) / around.zw).r < 0.5) discard;
-  ivec2 i = ivec2(floor((g - field.xy) / field.z)); if (dry(i + ivec2(20, 0)) && dry(i - ivec2(20, 0)) && dry(i + ivec2(0, 20)) && dry(i - ivec2(0, 20))) discard; // the bottom is known there
-  float far = length(w); vec3 to = normalize(-w); vec2 r = vec2(noise(g * 0.5) - 0.5, noise(g * 0.5 + 40.0) - 0.5) * 0.12 * clamp(1.2 - far * 0.002, 0.0, 1.0); vec3 k = normalize(vec3(r, 1)), up = reflect(-to, k); up.z = abs(up.z);
-  vec3 c = mix(vec3(0.04, 0.2, 0.32), heaven(up), 0.06 + 0.7 * pow(1.0 - max(dot(k, to), 0.0), 4.0)) + pow(max(dot(k, normalize(to + SUN)), 0.0), 220.0) * vec3(1.0, 0.9, 0.7) * 0.7;
-  frag = vec4(haze(c, w), 1.0 - smoothstep(11000.0, 15500.0, length(w)));
+  vec2 g = w.xy + eye.xy, o = seaAt(sea, g, around); float a = smoothstep(0.84, 0.95, o.r) * smoothstep(0.0, 1.0, o.g) * (1.0 - smoothstep(11000.0, 15500.0, length(w))); if (a < 0.004) discard;
+  frag = vec4(water(g, w, 60.0).rgb, a);
 }`;
+/** Where the sea is, for the program that draws it and for the one of the known water. */
+function useSea(u) {
+  const gl = G3.gl, s = WILD.sea, W = MEASURED, on = WILD.on && !!s; if (u.open) gl.uniform1i(u.open, on ? 1 : 0); if (!on) return;
+  gl.activeTexture(gl.TEXTURE10);
+  if (!s.tex || s.gl !== gl) { s.gl = gl; s.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, s.n, s.n, 0, gl.RG, gl.UNSIGNED_BYTE, s.soft); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); }
+  gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(u.sea, 10); gl.uniform4f(u.around, W.x, W.y, W.side * W.step, W.side * W.step); gl.uniform1f(u.height, s.level);
+}
 function drawSea() {
   const s = WILD.sea; if (!WILD.on || !s || !landShown() || M.off.has('water')) return;
-  const gl = G3.gl, {p, u} = G3.sea, W = MEASURED; sendLand(); gl.useProgram(p); giveLight(G3.sea); gl.activeTexture(gl.TEXTURE0);
-  if (!s.tex || s.gl !== gl) { s.gl = gl; s.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, s.n, s.n, 0, gl.RED, gl.UNSIGNED_BYTE, s.map); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); }
-  gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.uniform1i(u.sea, 0); gl.uniform1i(u.shade, 1); gl.uniform1i(u.land, 2); gl.uniform4f(u.around, W.x, W.y, W.side * W.step, W.side * W.step); gl.uniform4f(u.field, LAND.x, LAND.y, LAND.step, LAND.side); gl.uniform4f(u.box, G3.eye[0] - 5000, G3.eye[1] - 5000, G3.eye[0] + 5000, G3.eye[1] + 5000); gl.uniform1f(u.height, s.level);
+  const gl = G3.gl, {p, u} = G3.sea; sendLand(); gl.useProgram(p); giveLight(G3.sea); gl.uniform1i(u.shade, 1); useSea(u); gl.uniform4f(u.box, G3.eye[0] - 5000, G3.eye[1] - 5000, G3.eye[0] + 5000, G3.eye[1] + 5000); gl.uniform1f(u.height, s.level - 0.4);
   gl.bindVertexArray(G3.floorVao); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.disable(gl.BLEND);
 }
 /** Things of one shape in squares of 128 m. They are already sorted by them. */

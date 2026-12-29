@@ -7,12 +7,12 @@ const LACQUER = [[0.98, 0.579, 0.292], [0.314, 0.366, 0.637]]; // what is not pa
 
 const SOLID_V = `#version 300 es
 precision highp float; precision highp int;
-layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q; layout(location=4) in uint num; layout(location=5) in vec2 t;
+layout(location=0) in vec4 whole_p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q; layout(location=4) in uint num; layout(location=5) in vec2 t;
 uniform mat4 view; uniform vec3 eye, low, size; uniform int along; uniform float whole, grow;
 out vec3 vn, vp; out vec2 uv; flat out int id;
 vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
 void main() {
-  float len = at.w == 0.0 ? whole : at.w; vec3 l = low + p * size;
+  vec3 p = vec3(whole_p.xy, whole_p.z + whole_p.w / 32767.0); float len = at.w == 0.0 ? whole : at.w; vec3 l = low + p * size;
   if (along == 1) l.x = p.x * len; else if (along == 2) l.z = p.z * len;
   l += n * grow; vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
   vn = turn(r, n); vp = w; uv = t; id = int(num); gl_Position = view * vec4(w, 1);
@@ -81,7 +81,7 @@ function askShape(s) {
     s.lods = head.lods.map((l) => {
       const vao = gl.createVertexArray(), corners = gl.createBuffer(), numbers = gl.createBuffer(); gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(b, from + l.v[0], l.v[1] * 16), gl.STATIC_DRAW);
-      gl.vertexAttribPointer(0, 3, gl.SHORT, true, 16, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 16, 8); gl.vertexAttribPointer(5, 2, gl.HALF_FLOAT, false, 16, 12);
+      gl.vertexAttribPointer(0, 4, gl.SHORT, true, 16, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 16, 8); gl.vertexAttribPointer(5, 2, gl.HALF_FLOAT, false, 16, 12);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, numbers); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(b, from + l.i[0], l.i[1] * l.i[2]), gl.STATIC_DRAW);
       for (const i of [0, 1, 2, 3, 4, 5]) gl.enableVertexAttribArray(i); for (const i of [2, 3, 4]) gl.vertexAttribDivisor(i, 1); gl.bindVertexArray(null);
       return {vao, corners, numbers, parts: l.parts, each: l.i[2], kind: l.i[2] === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, cost: l.i[1] / 3};
@@ -175,11 +175,19 @@ function chooseParts(dt) {
   const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, total * 7), gl.DYNAMIC_DRAW); MODELS.choice = {total, whole: l0, coarse: l1};
 }
 
+/** The station that the rope of the Space Elevator ends at. It grows with the phases of the game. */
+function stationOver(hidden) {
+  const g = G3.groups.find((x) => x.cls === 'Build_SpaceElevator_C'); if (!g || !g.count || hidden(g) || !modelsOn()) return null;
+  const s = modelOf('BP_ProjectAssembly_' + Math.min(5, Number(/\d+$/.exec(G3.phase || '0') || 0))); if (!s) return null; if (!s.lods) { askShape(s); return null; } if (!s.lods.length) return null;
+  const b = new ArrayBuffer(24), v = new DataView(b); [G3.values[g.from * 6], G3.values[g.from * 6 + 1], 0, 0].forEach((n, i) => v.setFloat32(i * 4, n, true)); v.setInt16(20, 32767, true); // always turned the same way
+  const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.single); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW); return s;
+}
+
 /** Surfaces one after another; the glass is drawn last, because what is behind it is seen. */
-function drawShape(s, lod, along, whole, buffer, stride, from, count, mode, glass) {
+function drawShape(s, lod, along, whole, buffer, stride, from, count, mode, glass, id = 0) {
   const gl = G3.gl, {u} = G3.solid, l = s.lods[Math.min(lod, s.lods.length - 1)], parts = mode ? l.parts : l.parts.filter((x) => (MODELS.materials[x[0]].k === 3) === glass); if (!count || !parts.length) return;
   gl.bindVertexArray(l.vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, from * stride); gl.vertexAttribPointer(3, 4, gl.SHORT, true, stride, from * stride + 16);
-  if (stride === 28) { gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24); } else { gl.disableVertexAttribArray(4); gl.vertexAttribI4ui(4, 0, 0, 0, 0); }
+  if (stride === 28) { gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24); } else { gl.disableVertexAttribArray(4); gl.vertexAttribI4ui(4, id, 0, 0, 0); }
   gl.uniform3fv(u.low, s.low); gl.uniform3fv(u.size, s.size); gl.uniform1i(u.along, along); gl.uniform1f(u.whole, whole || 1);
   for (const [n, first, numbers] of parts) {
     if (!mode) {
@@ -192,11 +200,13 @@ function drawShape(s, lod, along, whole, buffer, stride, from, count, mode, glas
   gl.activeTexture(gl.TEXTURE0);
 }
 function drawModels(mode, hidden) {
-  const gl = G3.gl, {p, u} = G3.solid, list = MODELS.choice ? G3.groups.filter((g) => g.model && !hidden(g)) : []; if (!list.length) return;
+  const gl = G3.gl, {p, u} = G3.solid, list = MODELS.choice ? G3.groups.filter((g) => g.model && !hidden(g)) : [], station = mode ? null : stationOver(hidden), alive = G3.alive || []; if (!list.length && !alive.length && !station) return;
   gl.useProgram(p); giveLight(G3.solid); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
   for (const glass of mode ? [false] : [false, true]) {
     if (glass) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
     for (const g of list) for (const lod of [0, 1]) drawShape(g.model.s, mode === 3 ? 1 : lod, g.shape.along, g.shape.whole, MODELS.buffer, 28, g.model.from[lod], g.model.n[lod], mode, glass);
+    for (const [s, i, id] of alive) drawShape(s, mode === 3 ? 1 : 0, 0, 1, G3.lively, 24, i, 1, mode, glass, id);
+    if (station) { gl.uniform1f(u.fog, fogNow() * 0.1); drawShape(station, 0, 0, 1, MODELS.single, 24, 0, 1, 0, glass); gl.uniform1f(u.fog, fogNow()); } // so large and high that it is seen through the haze
     if (glass) { gl.depthMask(true); gl.disable(gl.BLEND); }
   }
   gl.bindVertexArray(null);

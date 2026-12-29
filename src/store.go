@@ -172,6 +172,14 @@ var migrations = [][]string{
 			until DATETIME NULL,
 			KEY (ip))`,
 	},
+	{
+		`CREATE TABLE player_links (
+			pubkey CHAR(64) PRIMARY KEY,
+			main CHAR(64) NOT NULL,
+			account VARCHAR(255) NOT NULL,
+			created DATETIME NOT NULL,
+			KEY (main))`,
+	},
 }
 
 // dataSource describes the connection. With parse, times are read as times and not as texts.

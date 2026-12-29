@@ -66,7 +66,7 @@ function drawLand(wet, plain) {
     if (d > 14000 || !(plain && G3.view === G3.sunView) && mx * G3.front[0] + my * G3.front[1] + mz * G3.front[2] < -r) continue;
     const l = Math.max(LAND.piece < 64 ? 1 : 0, d < 380 ? 0 : d < 800 ? 1 : d < 1700 ? 2 : d < 3400 ? 3 : 4); lists[l].push(x, y, LAND.piece / G3.nets[l].cells);
   }
-  gl.useProgram(p); giveLight(G3.field); gl.uniform4f(u.field, LAND.x, LAND.y, LAND.step, LAND.side); gl.uniform1i(u.wet, wet ? 1 : 0); gl.uniform1i(u.plain, plain ? 1 : 0); gl.uniform1f(u.unit, LAND.unit); gl.uniform1i(u.piece, LAND.piece); useSoil(u);
+  gl.useProgram(p); giveLight(G3.field); gl.uniform4f(u.field, LAND.x, LAND.y, LAND.step, LAND.side); gl.uniform1i(u.wet, wet ? 1 : 0); gl.uniform1i(u.plain, plain ? 1 : 0); gl.uniform1f(u.unit, LAND.unit); gl.uniform1i(u.piece, LAND.piece); useSoil(u); if (wet) useSea(u); else gl.uniform1i(u.sea, 10);
   gl.uniform1i(u.there, !WILD.on && M.picture && !M.off.has('picture') ? 1 : 0); gl.uniform4f(u.box, WORLD.x0, WORLD.y0, WORLD.x1, WORLD.y1); if (M.picture && G3.texture) gl.bindTexture(gl.TEXTURE_2D, G3.texture);
   if (wet) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
   G3.nets.forEach((n, i) => { const l = lists[i]; if (!l.length) return; gl.bindVertexArray(n.vao); gl.bindBuffer(gl.ARRAY_BUFFER, n.at); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(l), gl.DYNAMIC_DRAW); gl.uniform1i(u.cells, n.cells); gl.drawElementsInstanced(gl.TRIANGLES, n.count, gl.UNSIGNED_SHORT, 0, l.length / 3); });

@@ -83,8 +83,8 @@ Choose(things.Select(x => x.Paths[0]).Distinct().ToList());
 if (args.Length == 5)
 {
     ObjectTypeRegistry.RegisterClass("StaticMesh", typeof(GameMesh));
-    GameMesh? Shape(string path) => provider.TryLoadPackage($"FactoryGame/Content/FactoryGame/{path}.uasset", out var p) ? p.GetExports().OfType<GameMesh>().FirstOrDefault(x => x.Levels.Length > 0) : null;
-    var models = new Models(Shape, args[1], target, Surface, Masks);
+    IPackage? Shipped(string path) => provider.TryLoadPackage($"FactoryGame/Content/FactoryGame/{path}.uasset", out var p) ? p : null;
+    var models = new Models(Shipped, args[1], target, Surface, Masks);
     return args[4] == "land" ? new Land(provider, models, target, path => Layers(path, 256)?[0], Png).Take() : models.Take();
 }
 var known = new SortedDictionary<string, string>(StringComparer.Ordinal);

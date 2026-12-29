@@ -72,7 +72,7 @@ async function postPeople(body, done) { await api('players', body); toast(t(done
 function filteredPeople() {
   const q = S.peopleFind.trim().toLowerCase();
   return S.people.players.filter((p) => (S.peopleWho === 'online' ? clientOf(p.key).length : S.peopleWho === 'role' ? p.role : S.peopleWho === 'note' ? p.note : S.peopleWho === 'warned' ? warningsOf(p).length : true)
-    && (!q || p.names.some((n) => n.toLowerCase().includes(q)) || p.ips.some((i) => i.toLowerCase().includes(q)) || p.account.toLowerCase().includes(q) || p.note.toLowerCase().includes(q)))
+    && (!q || p.names.some((n) => n.toLowerCase().includes(q)) || p.ips.some((i) => i.toLowerCase().includes(q)) || p.accounts.some((a) => a.toLowerCase().includes(q)) || p.note.toLowerCase().includes(q)))
     .sort((a, b) => (clientOf(b.key).length ? 1 : 0) - (clientOf(a.key).length ? 1 : 0) || new Date(b.last) - new Date(a.last));
 }
 
@@ -117,15 +117,33 @@ async function deleteLine(m) {
   S.chat = S.chat.filter((x) => x.id !== m.id);
   await postPeople({action: 'line', id: m.id}, 'pl_deleted');
 }
+/** Who links Steam with Epic comes with another account and looks like another player. */
+async function joinPeople(p, other) {
+  const rest = S.people.players.filter((x) => x.key !== p.key && x.key !== NO_KEY && !(clientOf(x.key).length && clientOf(p.key).length)).sort((a, b) => (b.name === p.name) - (a.name === p.name) || personName(a).localeCompare(personName(b)));
+  if (!rest.length) { toast(t('pl_join_nobody')); return; }
+  const r = await ask({title: t('pl_join_title', personName(p)), help: t('pl_join_help'), ok: t('pl_join_ok'), fields: h('label', {class: 'field'}, t('pl_join_who'), h('select', {name: 'other'}, rest.map((x) => h('option', {value: x.key, selected: other && x.key === other.key}, [personName(x), x.account, x.role && roleName(x.role)].filter(Boolean).join(' · ')))))});
+  if (!r) return;
+  await api('players/link', {action: 'join', key: p.key, other: r.other}); toast(t('pl_joined')); S.personData = null; await loadPlayers(); drawView();
+}
+async function splitPerson(p, l) {
+  if (!await ask({title: t('pl_split_title'), help: t('pl_split_help', l.account), ok: t('pl_split')})) return;
+  await api('players/link', {action: 'split', key: l.key, other: p.key}); toast(t('pl_split_done')); S.personData = null; await loadPlayers(); drawView();
+}
+/** Another account with the same name from the same address is probably the same person. */
+function twinOf(p, d) {
+  if (!d || !p.account) return null;
+  const same = new Set(d.addresses.flatMap((a) => a.others.map((o) => o.key)));
+  return S.people.players.find((x) => x.key !== p.key && x.key !== NO_KEY && x.account && same.has(x.key) && x.name.toLowerCase() === p.name.toLowerCase() && !(clientOf(x.key).length && clientOf(p.key).length));
+}
 const personFile = (p) => { location.href = '/api/players/file?key=' + p.key; };
 function personItems(p) {
   const c = clientOf(p.key)[0], known = p.key !== NO_KEY;
   return [personName(p), c ? [t('write'), () => players.write(c), '', !S.game.script] : false, c && c.placed ? [t('show_on_map'), () => watchPlayer(c)] : false, ...(c ? editItems(c) : []),
-    known ? [t('role_set'), () => setRole(p)] : false, known ? [t('pw_powers'), () => editPowers(p, async () => { await loadPlayers(); drawView(); })] : false, known ? [t('pl_note_edit'), () => editNote(p)] : false, p.account ? [t('copy_account'), () => copyText(p.account)] : false, profileOf(p) ? [t('pl_profile'), () => window.open(profileOf(p), '_blank', 'noopener')] : false, p.ip ? [t('copy_address'), () => copyText(p.ip)] : false, [t('pl_export'), () => personFile(p)], null,
+    known ? [t('role_set'), () => setRole(p)] : false, known ? [t('pw_powers'), () => editPowers(p, async () => { await loadPlayers(); drawView(); })] : false, known ? [t('pl_note_edit'), () => editNote(p)] : false, known ? [t('pl_join'), () => joinPeople(p)] : false, p.account ? [t('copy_account'), () => copyText(p.account)] : false, profileOf(p) ? [t('pl_profile'), () => window.open(profileOf(p), '_blank', 'noopener')] : false, p.ip ? [t('copy_address'), () => copyText(p.ip)] : false, [t('pl_export'), () => personFile(p)], null,
     c ? [t('kick'), () => players.kick(c), 'bad'] : false, p.ip ? [t('ban'), () => banAddress(p.ip, personName(p), p.key), 'bad'] : false, [t('pl_delete'), () => deletePerson(p), 'bad']];
 }
 /** Steam has public pages of its accounts. */
-const profileOf = (p) => { const m = /^Steam:(7656\d{13})$/.exec(p.account || ''); return m ? 'https://steamcommunity.com/profiles/' + m[1] : null; };
+const profileOf = (p) => { const m = (p.accounts || []).map((a) => /^Steam:(7656\d{13})$/.exec(a)).find(Boolean); return m ? 'https://steamcommunity.com/profiles/' + m[1] : null; };
 
 /* ---- list ---- */
 function peopleList() {
@@ -199,13 +217,14 @@ function personCard() {
   const tools = [
     c && S.game.script ? button(t('write'), () => players.write(c), '', {'data-focus': 'pw'}) : null, c && c.placed ? button(t('show_on_map'), () => watchPlayer(c), '', {'data-focus': 'pmap'}) : null,
     known ? button(t('role_set'), act(() => setRole(p)), '', {'data-focus': 'pr'}) : null, known ? button(t('pw_powers'), act(() => editPowers(p, async () => { await loadPlayers(); drawView(); })), '', {'data-focus': 'ppw'}) : null, c && button(t('kick'), act(() => players.kick(c)), 'bad', {'data-focus': 'pk'}), p.ip ? button(t('ban'), act(() => banAddress(p.ip, personName(p), p.key)), 'bad', {'data-focus': 'pb'}) : null, more(() => personItems(p), 'pmore')].filter(Boolean);
-  const other = p.names.filter((n) => n !== p.name);
+  const other = p.names.filter((n) => n !== p.name), twin = twinOf(p, d);
   return h('div', {class: 'stack'}, h('section', {class: 'sheet'}, h('div', {class: 'person-head'},
     h('button', {type: 'button', class: 'icon person-back', title: t('pl_back'), 'aria-label': t('pl_back'), onclick: () => { S.personPicked = false; drawView(); }}, icon('close')), face(p, true),
     h('div', {class: 'grow'}, h('div', {class: 'row'}, h('h2', {}, roleMark(p), personName(p)), roleTag(p.role)), h('div', {class: 'soft'}, c ? [h('span', {class: 'tag members'}, t('pl_online')), ' ', c.placed ? placeText(c) : ''] : t('last_seen', when(p.last)))),
     h('div', {class: 'row'}, tools)),
   h('div', {class: 'person-facts'}, fact('pl_first', p.visits ? when(p.first) : '–'), fact('pl_visits', num(p.visits)), fact('pl_time', p.visits ? duration(p.seconds) : '–'), fact('pl_lines', num(p.lines))),
-  !known ? h('div', {class: 'pad soft'}, t('pl_unknown_help')) : h('dl', {class: 'person-id'}, h('dt', {}, t('account')), h('dd', {class: 'row'}, p.account ? [h('code', {}, p.account), copyButton(() => p.account, 'acc', 'copy_account'), profileOf(p) ? h('a', {href: profileOf(p), target: '_blank', rel: 'noopener'}, t('pl_profile')) : null] : h('span', {class: 'soft'}, t('account_none'))), other.length ? [h('dt', {}, t('pl_names')), h('dd', {class: 'row'}, other.map((n) => h('span', {class: 'tag'}, n)))] : null,
+  known && twin ? h('div', {class: 'same-person'}, h('span', {}, t('pl_twin', personName(twin), twin.account.split(':')[0]) + (twin.role && !p.role ? ' ' + t('pl_twin_role', roleName(twin.role)) : '')), button(t('pl_join'), act(() => joinPeople(p, twin)), 'small', {'data-focus': 'twin'})) : null,
+  !known ? h('div', {class: 'pad soft'}, t('pl_unknown_help')) : h('dl', {class: 'person-id'}, h('dt', {}, t('account')), p.account ? h('dd', {class: 'accounts'}, p.accounts.map((a) => { const l = S.people.links.find((x) => x.main === p.key && x.account === a), to = profileOf({accounts: [a]}); return h('div', {class: 'row'}, h('code', {}, a), copyButton(() => a, 'acc-' + a, 'copy_account'), to ? h('a', {href: to, target: '_blank', rel: 'noopener'}, t('pl_profile')) : null, l ? button(t('pl_split'), act(() => splitPerson(p, l)), 'small', {'data-focus': 'split-' + a}) : null); })) : h('dd', {class: 'row'}, h('span', {class: 'soft'}, t('account_none'))), other.length ? [h('dt', {}, t('pl_names')), h('dd', {class: 'row'}, other.map((n) => h('span', {class: 'tag'}, n)))] : null,
     banOf(p) ? [h('dt', {}, t('pl_ban')), h('dd', {class: 'row'}, h('span', {class: 'tag bad'}, banUntil(banOf(p))), h('span', {class: 'soft hint'}, banWhy(banOf(p))), button(t('edit'), act(() => changeBan(banOf(p))), 'small', {'data-focus': 'ban-edit'}), button(t('unban'), unbanKey(p.key), 'small', {'data-focus': 'unban'}))] : null,
     warningsOf(p).length ? [h('dt', {}, t('pl_warnings')), h('dd', {class: 'row'}, warningsOf(p).map((w) => h('span', {class: 'warned'}, t('grn_' + w.rule), h('span', {class: 'dots', role: 'img', 'aria-label': `${w.count} / ${w.of}`}, Array.from({length: w.of}, (_, i) => h('i', {class: i < w.count ? 'on' : ''}))), h('b', {}, `${w.count} / ${w.of}`), h('span', {class: 'soft hint'}, w.rule === 'auto_ban' ? (w.count === w.of - 1 ? t('pl_warn_ban') + ' ' : '') : w.count >= w.of ? t('pl_warn_last') + ' ' : '', w.until ? t('pl_warn_until', new Date(w.until) - Date.now() < 86400000 ? clock(w.until) : when(w.until)) : t('pl_warn_never')))), button(t('pl_pardon'), act(() => postPeople({action: 'pardon', key: p.key}, 'pl_pardoned')), 'small', {'data-focus': 'pardon'}))] : null,
     powersOf(p).length ? [h('dt', {}, t('pw_powers')), h('dd', {class: 'row powers'}, powerChips(powersOf(p)))] : null,

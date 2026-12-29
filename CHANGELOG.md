@@ -1,5 +1,20 @@
 # Changes
 
+## 1.9.0 (2026-12-29)
+
+* Accounts of one person can be joined into one player. Who links Steam with Epic is reported by the game under another account and looked
+  like a new player without the role. The page of the player offers to join them, an account can be taken out again
+* The sea is one surface up to the horizon, without lines, squares and changes of colour where the known bottom ends. Fog lies only in the
+  south, where the world of the game ends, and the sea goes over into it slowly
+* The station above the Space Elevator, by the phase of the game, at the height where it is in the game
+
+For the following run `build.ps1` again and upload the new package of FactoryAdmin Live:
+
+* Surfaces of buildings, resource nodes and rocks are read from the game itself, many of them were grey or had a wrong picture
+* Moving parts were missing: arms of the Space Elevator, power storage, miners, truck stations and others
+* The tower and the rope of the Space Elevator are in their height and whole
+* Trucks, trains, drones and other vehicles have their real shape, also while they move
+
 ## 1.8.1 (2026-12-29)
 
 Only the application changes, the package of FactoryAdmin Live stays as it is.
