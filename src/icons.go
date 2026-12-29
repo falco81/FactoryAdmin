@@ -217,9 +217,9 @@ func (s *server) getIcon(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	http.ServeFile(w, r, filepath.Join(s.mods.icons(), name))
 }
 
-// restoreIcons copies the pictures from a backup.
-func restoreIcons(from, to string) error {
-	list, err := os.ReadDir(from)
+// restoreFiles copies pictures or shapes from a backup.
+func restoreFiles(from, to, list string, good *regexp.Regexp) error {
+	found, err := os.ReadDir(from)
 	if err != nil {
 		return err
 	}
@@ -229,8 +229,8 @@ func restoreIcons(from, to string) error {
 	if err := os.MkdirAll(tmp, 0755); err != nil {
 		return err
 	}
-	for _, f := range list {
-		if f.Name() != iconMap && !iconFile.MatchString(f.Name()) || !f.Type().IsRegular() {
+	for _, f := range found {
+		if f.Name() != list && !good.MatchString(f.Name()) || !f.Type().IsRegular() {
 			continue
 		}
 		if err := copyFile(filepath.Join(from, f.Name()), filepath.Join(tmp, f.Name())); err != nil {

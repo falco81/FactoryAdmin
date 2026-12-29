@@ -148,6 +148,10 @@ The program for it is in `mod/pictures`. It reads the files of the game with [CU
 package and to your server, they belong to the game and are not in this repository. When this step fails, the mod is still built and
 FactoryAdmin shows names without pictures. Its log is `result\3-icons.log`.
 
+In the same step it takes **shapes and surfaces of buildings** for the 3D map, which may take several minutes and makes the package
+larger. Its log is `result\4-models.log`. When it fails, the 3D map draws simple shapes. Then it writes into `result\5-map.log` how the map
+of the game is stored, only names and numbers. It is needed for the real landscape in one of the next versions.
+
 At the end it says *Done*. The package is `result\FactoryAdminLive.zip`, the logs are next to it.
 
 ## 6. Installing it on the server
@@ -208,6 +212,7 @@ Do not delete the folder of the project, the engine, Visual Studio and Wwise, al
 | *Action paths are longer than 260 characters* | Move the project into a folder with a shorter path |
 | The build fails | The script names the log to look into or to send. Logs contain the name of your Windows account in paths |
 | There are no pictures | The game has to be installed on the computer with the script, or give its folder with `-Game`. The log is `result\3-icons.log`, the next run tries it again |
+| The 3D map has only boxes and cylinders | Look into **Layers**, **Buildings as in the game**. If it is not there, the package has no shapes, the log is `result\4-models.log` |
 | The map shows water or land wrongly | Stand near it in the game, open the menu of that place on the map and choose **What is at this place?** |
 | *This build is for a newer version of the game* | Update the game server first, then upload the package again |
 | *There is no version for this server and game* | The catalogue does not have a fitting mod loader yet, or a mod is held at an old version on the page **Mods** |

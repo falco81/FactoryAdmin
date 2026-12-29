@@ -272,7 +272,7 @@ function Get-Dotnet {
 }
 
 $icons = "$Folder\icons"
-$iconsFor = "$icons\pictures.done"
+$models = "$Folder\models"
 $iconLog = "$Result\3-icons.log"
 $noPictures = "Send $iconLog"
 $gameFolder = $Game.TrimEnd('\')
@@ -285,25 +285,40 @@ if (-not $gameFolder) {
     $data = Get-Item -LiteralPath "$gameFolder\FactoryGame\Content\Paks\global.utoc"
     $tool = "$Source\mod\pictures"
     $key = "$SmlTag $($data.Length) $($data.LastWriteTimeUtc.Ticks) $((Get-FileHash "$tool\Program.cs").Hash)"
-    if (-not (Test-Path $iconsFor) -or (Get-Content $iconsFor -TotalCount 1) -ne $key) {
+    $jobs = @(
+        @{ To = $icons; List = 'icons.json'; Key = $key; More = @(); Text = 'the pictures of items and buildings' },
+        @{ To = $models; List = 'models.json'; Key = "$key $((Get-FileHash "$tool\Models.cs").Hash)"; More = @('models'); Text = 'the shapes and surfaces of buildings, it may take several minutes,' }
+    ) | Where-Object { -not (Test-Path "$($_.To)\pictures.done") -or (Get-Content "$($_.To)\pictures.done" -TotalCount 1) -ne $_.Key }
+    if ($jobs) {
         try {
             $dotnet = Get-Dotnet
-            Say "Taking the pictures of items and buildings out of the game in $gameFolder"
             $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
             $env:DOTNET_NOLOGO = '1'
-            $new = "$Folder\icons.new"
-            if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+            Say 'Building the program that reads the game'
             $failed = Invoke-Program $dotnet @('build', "$tool\pictures.csproj", '-c', 'Release', '-o', "$Folder\pictures", '--artifacts-path', "$Folder\pictures\build", '--source', 'https://api.nuget.org/v3/index.json') $iconLog
-            if (-not $failed) { $failed = Invoke-Program $dotnet @("$Folder\pictures\pictures.dll", $gameFolder, "$Project\Content", $new, $engine) $iconLog }
-            if ($failed) {
-                # What the files of the game look like helps to find out why.
-                Copy-Item "$gameFolder\CommunityResources\FactoryGame.usmap", "$gameFolder\CommunityResources\CustomVersions.json" $Result
-                $noPictures = "Send $iconLog and $Result\FactoryGame.usmap"
+            foreach ($job in $jobs) {
+                if ($failed) { break }
+                Say "Taking $($job.Text) out of the game in $gameFolder"
+                $new = "$($job.To).new"
+                if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+                $log = if ($job.More) { "$Result\4-models.log" } else { $iconLog }
+                $bad = Invoke-Program $dotnet (@("$Folder\pictures\pictures.dll", $gameFolder, "$Project\Content", $new, $engine) + $job.More) $log
+                if ($bad -and -not $job.More) {
+                    # What the files of the game look like helps to find out why.
+                    Copy-Item "$gameFolder\CommunityResources\FactoryGame.usmap", "$gameFolder\CommunityResources\CustomVersions.json" $Result
+                    $noPictures = "Send $iconLog and $Result\FactoryGame.usmap"
+                }
+                if (-not $bad -and (Test-Path "$new\$($job.List)")) {
+                    Set-Content -Encoding ASCII "$new\pictures.done" $job.Key
+                    if (Test-Path $job.To) { Remove-Item -Recurse -Force $job.To }
+                    Move-Item $new $job.To
+                }
             }
-            if (-not $failed -and (Test-Path "$new\icons.json")) {
-                Set-Content -Encoding ASCII "$new\pictures.done" $key
-                if (Test-Path $icons) { Remove-Item -Recurse -Force $icons }
-                Move-Item $new $icons
+            # How the map of the game is stored, for the landscape in one of the next versions.
+            if (-not $failed) {
+                Say 'Looking how the map of the game is stored'
+                Invoke-Program $dotnet @("$Folder\pictures\pictures.dll", $gameFolder, "$Project\Content", '-', $engine, 'map') "$Result\5-map.log" | Out-Null
+                Copy-Item "$gameFolder\CommunityResources\FactoryGame.usmap" $Result
             }
         } catch {
             Write-Host "$_" -ForegroundColor Yellow
@@ -313,7 +328,9 @@ if (-not $gameFolder) {
 }
 # Without the mark they are the white ones of an older version of this script.
 $pictures = @()
-if (Test-Path $iconsFor) { $pictures = @(Get-ChildItem "$icons\*" -Include '*.png', 'icons.json') }
+if (Test-Path "$icons\pictures.done") { $pictures = @(Get-ChildItem "$icons\*" -Include '*.png', 'icons.json') }
+$shapes = @()
+if (Test-Path "$models\pictures.done") { $shapes = @(Get-ChildItem "$models\*" -Include '*.png', '*.bin', 'models.json') }
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -336,10 +353,13 @@ try {
     $writer = New-Object IO.StreamWriter ($archive.CreateEntry('build.json').Open())
     try { $writer.Write($note) } finally { $writer.Dispose() }
     foreach ($picture in $pictures) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $picture.FullName, "icons/$($picture.Name)") | Out-Null }
+    foreach ($shape in $shapes) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $shape.FullName, "models/$($shape.Name)") | Out-Null }
 } finally { $archive.Dispose() }
 Write-Host ''
 Write-Host "Done: $Result\$Mod.zip" -ForegroundColor Green
 Write-Host "FactoryAdmin Live $built" -ForegroundColor Green
 if ($pictures.Count) { Write-Host "Pictures of items and buildings: $($pictures.Count - 1)" -ForegroundColor Green }
 else { Write-Host "The pictures of items and buildings are missing, the mod works without them. $noPictures" -ForegroundColor Yellow }
+if ($shapes.Count) { Write-Host "Shapes of buildings for the 3D map: $(@($shapes | Where-Object { $_.Extension -eq '.bin' }).Count)" -ForegroundColor Green }
+else { Write-Host "The shapes of buildings are missing, the 3D map draws simple ones instead. Send $Result\4-models.log" -ForegroundColor Yellow }
 Write-Host "Built for Satisfactory Mod Loader $($loader.SemVersion). Upload it in FactoryAdmin on the page Updates, section FactoryAdmin Live."

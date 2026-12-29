@@ -32,7 +32,7 @@ float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 `;
 const VERTEX = `#version 300 es
 precision highp float; precision highp int;
-layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q;
+layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q; layout(location=4) in uint num;
 uniform mat4 view; uniform vec3 eye, size, off; uniform int along; uniform float whole, grow; uniform int base;
 out vec3 vn, vp, vu; out vec3 vs, vl; flat out int id;
 vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
@@ -41,7 +41,7 @@ void main() {
   if (along == 1) { l.x = (p.x + 0.5) * len; s.x = abs(len); } else if (along == 2) { l.z = p.z * len; s.z = abs(len); }
   l += sign(p - vec3(0, 0, 0.5)) * grow;
   vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
-  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; vl = l; id = base + gl_InstanceID; gl_Position = view * vec4(w, 1);
+  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; vl = l; id = base < 0 ? int(num) : base + gl_InstanceID; gl_Position = view * vec4(w, 1);
 }`;
 const FRAGMENT = `#version 300 es
 precision highp float; precision highp int;
@@ -172,7 +172,7 @@ function startGL() {
   for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
   for (const i of [2, 3]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   G3.floorVao = gl.createVertexArray(); gl.bindVertexArray(G3.floorVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null; G3.shade = null; G3.heights = null; startLand(gl);
+  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null; G3.shade = null; G3.heights = null; startLand(gl); startModels(gl, program);
   // different kinds of samplers may never share a place, not even when they are not used
   for (const o of [G3.parts, G3.floor, G3.sky, G3.field]) { gl.useProgram(o.p); [['picture', 0], ['shade', 1], ['land', 2], ['water', 3]].forEach(([n, i]) => o.u[n] && gl.uniform1i(o.u[n], i)); }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
@@ -253,7 +253,7 @@ function frame3D(now) {
   const dt = Math.min(0.1, G3.last ? (now - G3.last) / 1000 : 0.016); G3.last = now;
   const flying = fly(dt), glide = movingThings(now);
   if (G3.follow) { const m = G3.moving.get(G3.follow); if (m) G3.at = [m.now[0], m.now[1], m.now[2] + 1]; else G3.follow = null; }
-  camera(); makeShade();
+  camera(); chooseParts(flying ? dt : 0); makeShade();
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   drawSky(); drawGround(); drawLand(false); drawParts(0); drawLand(true); drawBeams(); drawLabels();
   if (flying || glide) ask3D(); else G3.last = 0;
@@ -312,9 +312,9 @@ function drawParts(mode) {
   const gl = G3.gl, {p, u} = G3.parts; gl.useProgram(p); gl.bindVertexArray(G3.vao);
   giveLight(G3.parts); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
   const lively = [...G3.moving.values()], hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
-  const draw = (shape, from, count, base, plan) => {
+  const draw = (shape, from, count, base, plan, stride = 24) => {
     gl.uniform1i(u.plan, plan || 0);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 24, from * 24); gl.vertexAttribPointer(3, 4, gl.SHORT, true, 24, from * 24 + 16);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, from * stride); gl.vertexAttribPointer(3, 4, gl.SHORT, true, stride, from * stride + 16); if (stride === 28) gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24);
     gl.uniform1i(u.along, shape.along); gl.uniform1f(u.whole, shape.whole || 1); gl.uniform1i(u.base, base);
     for (const s of shape.pieces) {
       gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode === 0) gl.uniform3fv(u.colour, s[8] || (s[8] = rgb(s[7]))); gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
@@ -322,16 +322,26 @@ function drawParts(mode) {
     }
   };
   gl.bindBuffer(gl.ARRAY_BUFFER, G3.still);
-  for (const g of G3.groups) if (!hide.has(g.kind) && !hide.has(g.cls) && !(mode === 3 && /PowerLine/.test(g.cls))) draw(g.shape, g.from, g.count, g.from + 1, g.plan);
+  const hidden = (g) => hide.has(g.kind) || hide.has(g.cls) || mode === 3 && /PowerLine/.test(g.cls), real = MODELS.choice; gl.vertexAttribI4ui(4, 0, 0, 0, 0);
+  for (const g of G3.groups) if (!hidden(g) && !(real && g.model)) draw(g.shape, g.from, g.count, g.from + 1, g.plan);
+  if (real) { // the farthest ones of those that have a real shape
+    gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.enableVertexAttribArray(4); gl.vertexAttribDivisor(4, 1);
+    for (const g of G3.groups) if (!hidden(g) && g.model && g.model.n[2]) draw(g.shape, g.model.from[2], g.model.n[2], -1, g.plan, 28);
+    gl.disableVertexAttribArray(4); gl.vertexAttribI4ui(4, 0, 0, 0, 0);
+  }
   if (lively.length) {
     const b = new ArrayBuffer(lively.length * 24), v = new DataView(b);
     lively.forEach((m, i) => { const [x, y, z, r] = m.now; [x, y, z, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); v.setInt16(i * 24 + 20, Math.sin(r / 2) * 32767, true); v.setInt16(i * 24 + 22, Math.cos(r / 2) * 32767, true); });
     gl.bindBuffer(gl.ARRAY_BUFFER, G3.lively); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW);
     lively.forEach((m, i) => draw(shapeOf(MACHINES[(m.thing.c || '').replace(/_C$/, '')] ? m.thing.c : m.thing.kind === 'train' ? 'BP_Locomotive_C' : m.thing.kind === 'drone' ? 'BP_DroneTransport_C' : 'BP_Truck_C'), i, 1, (G3.count || 0) + 1 + i));
   }
+  if (real) { drawModels(mode, hidden); gl.useProgram(p); gl.bindVertexArray(G3.vao); }
   if (!mode && G3.pick) { // the chosen part shines through the others
     const i = G3.pick, g = G3.groups.find((x) => i >= x.from && i < x.from + x.count);
-    if (g) { gl.bindBuffer(gl.ARRAY_BUFFER, G3.still); gl.uniform1i(u.mode, 2); gl.uniform1f(u.grow, 0.12); gl.uniform1f(u.alpha, 0.38); gl.uniform3f(u.colour, 1, 0.86, 0.35); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST); const s = g.shape; mode = 2; draw(s, i, 1, 0); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); }
+    if (g && real && g.model) {
+      const o = G3.solid.u; gl.useProgram(G3.solid.p); giveLight(G3.solid); gl.uniform1i(o.mode, 2); gl.uniform1f(o.grow, 0.05); gl.uniform1f(o.alpha, 0.38); gl.uniform3f(o.colour, 1, 0.86, 0.35); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST);
+      drawShape(g.model.s, 1, g.shape.along, g.shape.whole, G3.still, 24, i, 1, 2, false); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    } else if (g) { gl.bindBuffer(gl.ARRAY_BUFFER, G3.still); gl.uniform1i(u.mode, 2); gl.uniform1f(u.grow, 0.12); gl.uniform1f(u.alpha, 0.38); gl.uniform3f(u.colour, 1, 0.86, 0.35); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST); const s = g.shape; mode = 2; draw(s, i, 1, 0); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); }
   }
 }
 function drawLabels() {
@@ -405,7 +415,7 @@ function set3D(on) {
   }
   if (M.box) M.box.classList.toggle('three', on);
   if (G3.cv && $('live-bar') && $('live-bar').contains(document.activeElement)) (on ? G3.cv : M.cv).focus({preventScroll: true}); // or the bar would not be drawn again
-  mapInfo(null); drawLiveBar(); if (on) { if (M.follow) G3.follow = M.follow; loadScene().catch(report); } ask3D(); repaintMap();
+  mapInfo(null); drawLiveBar(); if (on) { if (M.follow) G3.follow = M.follow; loadScene().catch(report); if (!MODELS.classes) loadModels().catch(report); } ask3D(); repaintMap();
 }
 function mount3D(box) {
   const cv = G3.cv = h('canvas', {class: 'gl', tabindex: '0', 'aria-label': t('d3')}), over = G3.over = h('canvas', {class: 'gl names', 'aria-hidden': 'true'});

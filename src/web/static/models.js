@@ -1,0 +1,169 @@
+'use strict';
+/* Real shapes and surfaces of buildings for the 3D map. They come from the game of the administrator with the package of the own mod,
+   see mod/pictures/Models.cs. Near buildings are drawn whole, farther ones coarse and the rest stays as the simple shapes. */
+
+const MODELS = {classes: null, materials: [], version: '', shapes: new Map(), textures: new Map(), busy: 0, wait: [], power: 1, slow: 0, choice: null, changed: true};
+const LACQUER = [[0.98, 0.579, 0.292], [0.314, 0.366, 0.637]]; // what is not painted in the game has these two colours
+
+const SOLID_V = `#version 300 es
+precision highp float; precision highp int;
+layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q; layout(location=4) in uint num; layout(location=5) in vec2 t;
+uniform mat4 view; uniform vec3 eye, low, size; uniform int along; uniform float whole, grow;
+out vec3 vn, vp; out vec2 uv; flat out int id;
+vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
+void main() {
+  float len = at.w == 0.0 ? whole : at.w; vec3 l = low + p * size;
+  if (along == 1) l.x = p.x * len; else if (along == 2) l.z = p.z * len;
+  l += n * grow; vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
+  vn = turn(r, n); vp = w; uv = t; id = int(num); gl_Position = view * vec4(w, 1);
+}`;
+const SOLID_F = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DArray;
+in vec3 vn, vp; in vec2 uv; flat in int id;
+uniform int mode, kind; uniform bool masked; uniform vec3 colour, first, second; uniform float alpha; uniform sampler2D skin, mask; uniform sampler2DArray layers;
+${LIGHT}
+out vec4 frag;
+void main() {
+  if (mode == 1) { frag = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0; return; }
+  if (mode == 2) { frag = vec4(colour, alpha); return; }
+  if (mode == 3) { frag = vec4(1); return; }
+  vec3 c = colour; float gloss = 0.2, a = 1.0;
+  if (kind == 0) {
+    c = texture(skin, uv).rgb;
+    if (masked) { vec3 m = texture(mask, uv).rgb; c = mix(c, c * first, m.g); c = mix(c, c * second, m.b); c *= 0.45 + 0.55 * m.r; }
+  } else if (kind == 1) { // nine surfaces, the place in the texture says which one it is
+    ivec2 i = ivec2(floor(uv * 3.0)); int k = ((i.x % 3) + 3) % 3 + (((i.y % 3) + 3) % 3) * 3;
+    c = texture(layers, vec3(uv * 3.0, float(k))).rgb; c *= k == 0 ? first : k == 3 ? second : k == 1 ? vec3(0.746, 0.768, 0.798) : k == 5 ? vec3(0.249) : vec3(1); if (k == 4 || k == 6) gloss = 0.5;
+  } else if (kind == 3) { c = vec3(0.62, 0.78, 0.82); gloss = 1.0; a = 0.32; }
+  frag = vec4(haze(shine(c, normalize(vn + vec3(0, 0, 1e-5)), vp, gloss), vp), a);
+}`;
+
+const modelsOn = () => !!MODELS.classes && !M.off.has('models');
+const modelUrl = (name) => `api/models/file?name=${encodeURIComponent(name)}&v=${MODELS.version}`;
+
+async function loadModels() {
+  const d = await api('models'), any = Object.keys(d.classes || {}).length > 0; if (d.version === MODELS.version && any === !!MODELS.classes) return;
+  const gl = G3.gl; if (gl) { for (const s of MODELS.shapes.values()) dropShape(gl, s); for (const x of MODELS.textures.values()) if (x.tex) gl.deleteTexture(x.tex); }
+  Object.assign(MODELS, {classes: any ? d.classes : null, materials: d.materials || [], version: d.version, shapes: new Map(), textures: new Map(), wait: [], choice: null, changed: true}); ask3D(); if (G3.cv) drawLiveBar();
+}
+function dropShape(gl, s) { for (const l of s.lods || []) { gl.deleteVertexArray(l.vao); gl.deleteBuffer(l.corners); gl.deleteBuffer(l.numbers); } }
+
+/** After the graphics card was started or lost everything has to be sent again. */
+function startModels(gl, program) {
+  MODELS.shapes = new Map(); MODELS.textures = new Map(); MODELS.wait = []; MODELS.choice = null; MODELS.changed = true;
+  G3.solid = program(SOLID_V, SOLID_F); MODELS.buffer = gl.createBuffer(); MODELS.single = gl.createBuffer(); MODELS.smooth = gl.getExtension('EXT_texture_filter_anisotropic');
+  const {p, u} = G3.solid; gl.useProgram(p); [['shade', 1], ['skin', 4], ['mask', 5], ['layers', 6]].forEach(([n, i]) => u[n] && gl.uniform1i(u[n], i));
+  gl.uniform3fv(u.first, LACQUER[0]); gl.uniform3fv(u.second, LACQUER[1]);
+}
+
+/** At most a few files at once, the rest waits for its turn. */
+function fetchModel(name, done) {
+  const version = MODELS.version, gl = G3.gl, next = () => { while (MODELS.busy < 8 && MODELS.wait.length) MODELS.wait.shift()(); };
+  // surfaces go first, they belong to shapes that are already seen
+  MODELS.wait[done.blob ? 'unshift' : 'push'](() => {
+    MODELS.busy++; fetch(modelUrl(name), {credentials: 'same-origin'}).then((r) => { if (!r.ok) throw new Error(name + ': ' + r.status); return done.blob ? r.blob().then((b) => createImageBitmap(b, {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})) : r.arrayBuffer(); })
+      .then((b) => { if (version === MODELS.version && gl === G3.gl && !gl.isContextLost()) { done.then(b); MODELS.changed = true; ask3D(); } }).catch((e) => console.warn(e)).finally(() => { MODELS.busy--; next(); });
+  });
+  next();
+}
+
+/** The shape of a class: null when there is none, without lods until it is here. */
+function modelOf(cls) {
+  const key = cls.replace(/_C$/, ''), known = MODELS.classes && MODELS.classes[key]; if (!known) return null;
+  let s = MODELS.shapes.get(key); if (!s) MODELS.shapes.set(key, s = {asked: false, lods: null, file: known.f}); return s;
+}
+function askShape(s) {
+  if (s.asked) return; s.asked = true;
+  fetchModel(s.file, {then(b) {
+    const gl = G3.gl, size = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, size))), from = 4 + size; s.low = head.low; s.size = head.size;
+    s.lods = head.lods.map((l) => {
+      const vao = gl.createVertexArray(), corners = gl.createBuffer(), numbers = gl.createBuffer(); gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(b, from + l.v[0], l.v[1] * 16), gl.STATIC_DRAW);
+      gl.vertexAttribPointer(0, 3, gl.SHORT, true, 16, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 16, 8); gl.vertexAttribPointer(5, 2, gl.HALF_FLOAT, false, 16, 12);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, numbers); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(b, from + l.i[0], l.i[1] * l.i[2]), gl.STATIC_DRAW);
+      for (const i of [0, 1, 2, 3, 4, 5]) gl.enableVertexAttribArray(i); for (const i of [2, 3, 4]) gl.vertexAttribDivisor(i, 1); gl.bindVertexArray(null);
+      return {vao, corners, numbers, parts: l.parts, each: l.i[2], kind: l.i[2] === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, cost: l.i[1] / 3};
+    });
+  }});
+}
+
+/** A texture, or null until it is here. Nine layers are one below another in the file. */
+function textureOf(name, place, mirrored) {
+  if (!name) return null; let x = MODELS.textures.get(name); if (x) return x.tex; MODELS.textures.set(name, x = {tex: null});
+  fetchModel(name, {blob: true, then(b) {
+    const gl = G3.gl, many = place === 6, target = many ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, tex = gl.createTexture(), count = many ? Math.max(1, Math.round(b.height / b.width)) : 1; gl.activeTexture(gl.TEXTURE0 + place); gl.bindTexture(target, tex);
+    if (many) {
+      const w = b.width, high = Math.floor(b.height / count), c = new OffscreenCanvas(w, high), ctx = c.getContext('2d'); gl.texStorage3D(target, Math.floor(Math.log2(Math.max(w, high))) + 1, gl.RGBA8, w, high, 9);
+      for (let i = 0; i < 9; i++) { ctx.drawImage(b, 0, -(i % count) * high); gl.texSubImage3D(target, 0, 0, 0, i, w, high, 1, gl.RGBA, gl.UNSIGNED_BYTE, c); }
+    } else gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
+    b.close(); gl.generateMipmap(target); gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(target, k, mirrored ? gl.MIRRORED_REPEAT : gl.REPEAT);
+    if (MODELS.smooth) gl.texParameterf(target, MODELS.smooth.TEXTURE_MAX_ANISOTROPY_EXT, 4); gl.activeTexture(gl.TEXTURE0); x.tex = tex;
+  }});
+  return null;
+}
+
+/** Parts that lie along a way are repeated, so that long ones are not stretched. */
+const copiesOf = (s, along, len) => along ? Math.max(1, Math.min(40, Math.round(Math.abs(len) / Math.max(0.2, s.size[along === 1 ? 0 : 2])))) : 1;
+
+/** Decides again what is near whenever the camera has moved a bit: [near, coarse, simple] of each group, one after another in one buffer. */
+function chooseParts(dt) {
+  if (!modelsOn() || !G3.count) { MODELS.choice = null; return; }
+  if (dt) { MODELS.slow = MODELS.slow * 0.9 + dt * 0.1; if (MODELS.slow > 0.05 && MODELS.power > 0.12) { MODELS.power *= 0.8; MODELS.slow = 0.03; MODELS.changed = true; } else if (MODELS.slow < 0.02 && MODELS.power < 1) { MODELS.power = Math.min(1, MODELS.power * 1.02); } }
+  const e = G3.eye, was = MODELS.eye, off = [...M.off].join(); if (!MODELS.changed && was && MODELS.stamp === G3.stamp && MODELS.off === off && Math.hypot(e[0] - was[0], e[1] - was[1], e[2] - was[2]) < Math.max(1.5, G3.far * 0.05)) return;
+  Object.assign(MODELS, {eye: [...e], stamp: G3.stamp, off, changed: false});
+  const v = G3.values, words = MODELS.words && MODELS.words.buffer === v.buffer ? MODELS.words : MODELS.words = new Uint32Array(v.buffer, v.byteOffset, G3.count * 6), STEP = 8, bucket = (d) => Math.min(127, Math.floor(Math.log2(d + 1) * STEP)), costs = [new Float64Array(128), new Float64Array(128)], list = [], NEAR = 120, FAR = 900;
+  const distance = (i) => Math.hypot(v[i * 6] - e[0], v[i * 6 + 1] - e[1], v[i * 6 + 2] - e[2]);
+  for (const g of G3.groups) {
+    g.model = null; if (M.off.has(g.kind) || M.off.has(g.cls)) continue; const s = modelOf(g.cls); if (!s) continue;
+    if (!s.lods) { for (let i = 0; i < g.count; i++) if (distance(g.from + i) < FAR) { askShape(s); break; } continue; }
+    const near = s.lods[0].cost, coarse = s.lods[s.lods.length - 1].cost, along = g.shape.along; list.push([g, s]);
+    for (let i = g.from; i < g.from + g.count; i++) { const d = distance(i), b = bucket(d), n = copiesOf(s, along, v[i * 6 + 3] || g.shape.whole || 1); costs[0][b] += near * n; costs[1][b] += coarse * n; }
+  }
+  const reach = (cost, most, limit, from) => { let sum = 0, b = from; for (; b < 128; b++) { sum += cost[b]; if (sum > most) break; } return Math.min(limit, 2 ** (b / STEP) - 1); };
+  const r0 = reach(costs[0], 2.5e6 * MODELS.power, NEAR, 0), r1 = Math.max(r0, reach(costs[1], 2e6 * MODELS.power, FAR, bucket(r0)));
+  const where = new Map(); let total = 0;
+  for (const [g, s] of list) { // count first, then write
+    const n = [0, 0, 0], along = g.shape.along; for (let i = g.from; i < g.from + g.count; i++) { const d = distance(i), k = d < r0 ? 0 : d < r1 ? 1 : 2; n[k] += k === 2 ? 1 : copiesOf(s, along, v[i * 6 + 3] || g.shape.whole || 1); }
+    where.set(g, n); g.model = {s, from: [total, total + n[0], total + n[0] + n[1]], n}; total += n[0] + n[1] + n[2];
+  }
+  if (!MODELS.out || MODELS.out.length < total * 7) MODELS.out = new Uint32Array(Math.ceil(total * 1.3) * 7); const out = MODELS.out, real = new Float32Array(out.buffer);
+  for (const [g, s] of list) {
+    const at = [...g.model.from], along = g.shape.along;
+    for (let i = g.from; i < g.from + g.count; i++) {
+      const d = distance(i), k = d < r0 ? 0 : d < r1 ? 1 : 2, len = v[i * 6 + 3] || g.shape.whole || 1, n = k === 2 ? 1 : copiesOf(s, along, len); let way = null;
+      if (n > 1) { const q = [words[i * 6 + 4], words[i * 6 + 5]], half = (x) => (x << 16 >> 16) / 32767, x = half(q[0]), y = half(q[0] >>> 16), z = half(q[1]), w = half(q[1] >>> 16); way = along === 1 ? [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)] : [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]; }
+      for (let c = 0; c < n; c++) {
+        const o = at[k]++ * 7; for (let j = 0; j < 6; j++) out[o + j] = words[i * 6 + j]; out[o + 6] = i + 1;
+        if (way) { for (let j = 0; j < 3; j++) real[o + j] += way[j] * len * c / n; real[o + 3] = len / n; }
+      }
+    }
+  }
+  const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, total * 7), gl.DYNAMIC_DRAW); MODELS.choice = {total, near: r0, far: r1};
+}
+
+/** Surfaces one after another; the glass is drawn last, because what is behind it is seen. */
+function drawShape(s, lod, along, whole, buffer, stride, from, count, mode, glass) {
+  const gl = G3.gl, {u} = G3.solid, l = s.lods[Math.min(lod, s.lods.length - 1)], parts = mode ? l.parts : l.parts.filter((x) => (MODELS.materials[x[0]].k === 3) === glass); if (!count || !parts.length) return;
+  gl.bindVertexArray(l.vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, from * stride); gl.vertexAttribPointer(3, 4, gl.SHORT, true, stride, from * stride + 16);
+  if (stride === 28) { gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24); } else { gl.disableVertexAttribArray(4); gl.vertexAttribI4ui(4, 0, 0, 0, 0); }
+  gl.uniform3fv(u.low, s.low); gl.uniform3fv(u.size, s.size); gl.uniform1i(u.along, along); gl.uniform1f(u.whole, whole || 1);
+  for (const [n, first, numbers] of parts) {
+    if (!mode) {
+      const m = MODELS.materials[n]; let kind = m.k; const place = kind === 1 ? 6 : 4, tex = kind < 2 ? textureOf(m.t, place, m.r) : null, mask = kind === 0 ? textureOf(m.m, 5, m.r) : null; if (kind < 2 && !tex) kind = 2;
+      if (tex) { gl.activeTexture(gl.TEXTURE0 + place); gl.bindTexture(place === 6 ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, tex); } if (mask) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mask); }
+      gl.uniform1i(u.kind, kind); gl.uniform1i(u.masked, mask ? 1 : 0); gl.uniform3fv(u.colour, m.c);
+    } else if (mode === 3 && MODELS.materials[n].k === 3) continue;
+    gl.drawElementsInstanced(gl.TRIANGLES, numbers, l.kind, first * l.each, count);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+}
+function drawModels(mode, hidden) {
+  const gl = G3.gl, {p, u} = G3.solid, list = MODELS.choice ? G3.groups.filter((g) => g.model && !hidden(g)) : []; if (!list.length) return;
+  gl.useProgram(p); giveLight(G3.solid); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
+  for (const glass of mode ? [false] : [false, true]) {
+    if (glass) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+    for (const g of list) for (const lod of [0, 1]) drawShape(g.model.s, mode === 3 ? 1 : lod, g.shape.along, g.shape.whole, MODELS.buffer, 28, g.model.from[lod], g.model.n[lod], mode, glass);
+    if (glass) { gl.depthMask(true); gl.disable(gl.BLEND); }
+  }
+  gl.bindVertexArray(null);
+}

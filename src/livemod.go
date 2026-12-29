@@ -346,6 +346,12 @@ func (s *server) uploadMod(w http.ResponseWriter, r *http.Request, a *Admin) {
 					log.Printf("icons: pictures for %d things", n)
 					s.hub.broadcast("icons", nil)
 				}
+				n, err = s.mods.takeModels(filepath.Join(dir, ref+".zip"))
+				logErr("models", err)
+				if n > 0 {
+					log.Printf("models: shapes of %d buildings", n)
+					s.hub.broadcast("models", nil)
+				}
 			}
 		}
 		os.Remove(tmp)

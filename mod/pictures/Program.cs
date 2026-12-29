@@ -3,6 +3,8 @@
 // They stay on this computer and in the package for the own server, they are never a part of FactoryAdmin.
 //
 //     pictures GAME CONTENT TARGET ENGINE    all of them; CONTENT is the folder Content of the modding project
+//     pictures GAME CONTENT TARGET ENGINE models    shapes and surfaces of buildings, see Models.cs
+//     pictures GAME CONTENT - ENGINE map    how the map is stored, see Survey.cs
 //     pictures GAME PATH FILE.png ENGINE     a single one, to find out why it is missing
 
 using System.Buffers.Binary;
@@ -16,6 +18,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.MappingsProvider;
 using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Objects.Core.Serialization;
@@ -23,7 +26,7 @@ using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Textures;
 
-if (args.Length != 4)
+if (args.Length != 4 && !(args.Length == 5 && args[4] is "models" or "map"))
 {
     Console.WriteLine("Usage: pictures GAME CONTENT TARGET ENGINE");
     return 2;
@@ -58,6 +61,11 @@ if (types.Count == 0)
 var provider = Open(custom);
 Console.WriteLine($"{provider.Files.Count} files in the game");
 
+if (args.Length == 5 && args[4] == "map")
+{
+    return Survey.Run(provider);
+}
+
 if (!Directory.Exists(args[1]))
 {
     var one = Picture(args[1], true);
@@ -72,6 +80,12 @@ if (!Directory.Exists(args[1]))
 Directory.CreateDirectory(target);
 var things = Things(args[1]).ToList();
 Choose(things.Select(x => x.Paths[0]).Distinct().ToList());
+if (args.Length == 5)
+{
+    ObjectTypeRegistry.RegisterClass("StaticMesh", typeof(GameMesh));
+    GameMesh? Shape(string path) => provider.TryLoadPackage($"FactoryGame/Content/FactoryGame/{path}.uasset", out var p) ? p.GetExports().OfType<GameMesh>().FirstOrDefault(x => x.Levels.Length > 0) : null;
+    return new Models(Shape, args[1], target, (path, side) => Surface(path, side), Masks).Take();
+}
 var known = new SortedDictionary<string, string>(StringComparer.Ordinal);
 var done = new Dictionary<string, string>();
 int failed = 0;
@@ -175,6 +189,84 @@ static FCustomVersionContainer? CustomVersions(string file)
     }
 }
 
+// All layers of a texture, smaller than in the game. Most have one.
+CTexture[]? Layers(string path, int side)
+{
+    try
+    {
+        if (!provider.TryLoadPackage($"FactoryGame/Content/FactoryGame/{path}.uasset", out var package))
+        {
+            return null;
+        }
+        var options = new ExportOptions();
+        foreach (var x in package.GetExports())
+        {
+            if (x is UTexture2DArray many) return many.DecodeTextureArray(options)?.Select(l => Smaller(l, side)).ToArray();
+            if (x is UTexture2D one && (one.Decode(side, options) ?? one.Decode(options)) is { } picture) return [Smaller(picture, side)];
+        }
+        return null;
+    }
+    catch (Exception e)
+    {
+        Console.WriteLine($"{path}: {e.GetType().Name}: {e.Message.ReplaceLineEndings(" ")}");
+        return null;
+    }
+}
+
+byte[]? Surface(string path, int side)
+{
+    if (Layers(path, side) is not { Length: > 0 } layers) return null;
+    int w = layers[0].Width, h = layers[0].Height;
+    var data = new byte[w * h * 3 * layers.Length];
+    for (int n = 0; n < layers.Length; n++)
+    {
+        for (int i = 0; i < w * h * 3; i++) data[n * w * h * 3 + i] = layers[n].Data[i / 3 * 4 + i % 3];
+    }
+    return Png(w, h * layers.Length, 3, data);
+}
+
+// Where a surface is painted: red is its shade, green the first paint, blue the second one. Older surfaces have it in the alpha of their
+// colours: up to a quarter is the second paint, up to a half the first one.
+byte[]? Masks(string path, string colour, bool old)
+{
+    var alpha = old ? Layers(colour, 256)?[0] : null;
+    var masks = path == colour ? null : Layers(path, 256)?[0];
+    if ((alpha ?? masks) is not { } size) return null;
+    var data = new byte[size.Width * size.Height * 3];
+    for (int i = 0; i < size.Width * size.Height; i++)
+    {
+        int x = i % size.Width, y = i / size.Width;
+        int other = masks == null ? 0 : (y * masks.Height / size.Height * masks.Width + x * masks.Width / size.Width) * 4;
+        data[i * 3] = masks?.Data[other] ?? 255;
+        data[i * 3 + 1] = alpha != null ? (byte)(alpha.Data[i * 4 + 3] is >= 64 and < 128 ? 255 : 0) : masks!.Data[other + 1];
+        data[i * 3 + 2] = alpha != null ? (byte)(alpha.Data[i * 4 + 3] < 64 ? 255 : 0) : masks!.Data[other + 2];
+    }
+    return Png(size.Width, size.Height, 3, data);
+}
+
+// The same picture as red, green, blue and alpha, averaged to at most this size.
+static CTexture Smaller(CTexture p, int side)
+{
+    int[] order = Order(p.PixelFormat);
+    int from = order.Length == 4 ? 4 : 1, k = 1;
+    while (Math.Max(p.Width, p.Height) / k > side) k *= 2;
+    int w = Math.Max(1, p.Width / k), h = Math.Max(1, p.Height / k);
+    var data = new byte[w * h * 4];
+    for (int i = 0; i < w * h; i++)
+    {
+        for (int c = 0; c < 4; c++)
+        {
+            int sum = 0, n = 0;
+            for (int y = i / w * k; y < Math.Min(p.Height, (i / w + 1) * k); y++)
+            {
+                for (int x = i % w * k; x < Math.Min(p.Width, (i % w + 1) * k); x++, n++) sum += c < order.Length ? p.Data[(y * p.Width + x) * from + order[c]] : 255;
+            }
+            data[i * 4 + c] = (byte)(sum / Math.Max(1, n));
+        }
+    }
+    return new CTexture(w, h, EPixelFormat.PF_R8G8B8A8, data);
+}
+
 byte[]? Picture(string path, bool say)
 {
     try
@@ -195,7 +287,7 @@ byte[]? Picture(string path, bool say)
             if (say) Console.WriteLine($"{path}: no picture inside");
             return null;
         }
-        return Png(picture);
+        return ToPng(picture);
     }
     catch (Exception e) // one picture less is no reason to lose the others
     {
@@ -204,33 +296,34 @@ byte[]? Picture(string path, bool say)
     }
 }
 
-static byte[] Png(CTexture picture)
+// Where red, green, blue and alpha are in the bytes of one point.
+static int[] Order(EPixelFormat format) => format switch
 {
-    // Where red, green, blue and alpha are in the bytes of one point.
-    int[] order = picture.PixelFormat switch
-    {
-        EPixelFormat.PF_B8G8R8A8 => [2, 1, 0, 3],
-        EPixelFormat.PF_R8G8B8A8 => [0, 1, 2, 3],
-        EPixelFormat.PF_G8 => [0, 0, 0],
-        _ => throw new NotSupportedException($"points of the kind {picture.PixelFormat}"),
-    };
-    int size = order.Length == 4 ? 4 : 1, line = picture.Width * order.Length + 1;
-    var points = new byte[line * picture.Height]; // every line begins with a zero, which means no filter
-    for (int y = 0; y < picture.Height; y++)
-    {
-        for (int x = 0; x < picture.Width; x++)
-        {
-            for (int i = 0; i < order.Length; i++)
-            {
-                points[y * line + 1 + x * order.Length + i] = picture.Data[(y * picture.Width + x) * size + order[i]];
-            }
-        }
-    }
+    EPixelFormat.PF_B8G8R8A8 => [2, 1, 0, 3],
+    EPixelFormat.PF_R8G8B8A8 => [0, 1, 2, 3],
+    EPixelFormat.PF_G8 => [0, 0, 0],
+    _ => throw new NotSupportedException($"points of the kind {format}"),
+};
+
+static byte[] ToPng(CTexture picture)
+{
+    int[] order = Order(picture.PixelFormat);
+    int size = order.Length == 4 ? 4 : 1;
+    var data = new byte[picture.Width * picture.Height * order.Length];
+    for (int i = 0; i < data.Length; i++) data[i] = picture.Data[i / order.Length * size + order[i % order.Length]];
+    return Png(picture.Width, picture.Height, order.Length, data);
+}
+
+static byte[] Png(int width, int height, int colours, byte[] data)
+{
+    int line = width * colours + 1;
+    var points = new byte[line * height]; // every line begins with a zero, which means no filter
+    for (int y = 0; y < height; y++) Array.Copy(data, y * (line - 1), points, y * line + 1, line - 1);
     var head = new byte[13];
-    BinaryPrimitives.WriteInt32BigEndian(head, picture.Width);
-    BinaryPrimitives.WriteInt32BigEndian(head.AsSpan(4), picture.Height);
+    BinaryPrimitives.WriteInt32BigEndian(head, width);
+    BinaryPrimitives.WriteInt32BigEndian(head.AsSpan(4), height);
     head[8] = 8;
-    head[9] = (byte)(order.Length == 4 ? 6 : 2);
+    head[9] = (byte)(colours == 4 ? 6 : 2);
     using var packed = new MemoryStream();
     using (var zlib = new ZLibStream(packed, CompressionLevel.Optimal, true))
     {
@@ -238,13 +331,13 @@ static byte[] Png(CTexture picture)
     }
     using var file = new MemoryStream();
     file.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10]);
-    foreach (var (kind, data) in new[] { ("IHDR", head), ("IDAT", packed.ToArray()), ("IEND", []) })
+    foreach (var (kind, bytes) in new[] { ("IHDR", head), ("IDAT", packed.ToArray()), ("IEND", []) })
     {
-        var part = new byte[data.Length + 12];
-        BinaryPrimitives.WriteInt32BigEndian(part, data.Length);
+        var part = new byte[bytes.Length + 12];
+        BinaryPrimitives.WriteInt32BigEndian(part, bytes.Length);
         Encoding.ASCII.GetBytes(kind).CopyTo(part, 4);
-        data.CopyTo(part, 8);
-        BinaryPrimitives.WriteUInt32BigEndian(part.AsSpan(data.Length + 8), Crc32.HashToUInt32(part.AsSpan(4, data.Length + 4)));
+        bytes.CopyTo(part, 8);
+        BinaryPrimitives.WriteUInt32BigEndian(part.AsSpan(bytes.Length + 8), Crc32.HashToUInt32(part.AsSpan(4, bytes.Length + 4)));
         file.Write(part);
     }
     return file.ToArray();
@@ -289,8 +382,9 @@ class TextureTypes : ITypeMappingsProvider
     {
         var folder = Path.Combine(engine, "Engine", "Source", "Runtime", "Engine", "Classes", "Engine");
         MappingsForGame!.Types["Object"] = new Struct(MappingsForGame, "Object", null, [], 0);
-        foreach (var (name, parent) in new[] { ("StreamableRenderAsset", "Object"), ("Texture", "StreamableRenderAsset"), ("Texture2D", "Texture") })
+        foreach (var (name, parent) in new[] { ("StreamableRenderAsset", "Object"), ("Texture", "StreamableRenderAsset"), ("Texture2D", "Texture"), ("Texture2DArray", "Texture") })
         {
+            if (name == "Texture2DArray" && !File.Exists(Path.Combine(folder, name + ".h"))) continue;
             var list = Read(File.ReadAllText(Path.Combine(folder, name + ".h")), "U" + name);
             Console.WriteLine($"{name}: {string.Join(", ", list.Select(x => $"{x.Name} {x.Type.StructType ?? x.Type.Type}"))}");
             int at = 0;

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -119,8 +120,27 @@ func TestIcons(t *testing.T) {
 	if n, err := m.takeIcons(pack(map[string]string{"x": "y"})); n != 0 || err != nil || !isFile(filepath.Join(m.icons(), "a.png")) {
 		t.Errorf("a package without pictures: %d %v", n, err)
 	}
+	// shapes of buildings
+	head := `{"low":[0,0,0],"size":[1,1,1],"lods":[{"v":[0,3],"i":[48,3,2],"parts":[[0,0,3]]}]}`
+	for len(head)%4 != 0 {
+		head += " "
+	}
+	shape := func(last byte) string {
+		return string([]byte{byte(len(head)), 0, 0, 0}) + head + strings.Repeat("\x00", 48) + string([]byte{0, 0, 1, 0, last, 0, 0, 0})
+	}
+	list := `{"materials":[{"t":"s.png","m":"none.png","k":0,"c":[1,1,1],"r":1}],"classes":{"Build_A":{"f":"Build_A.bin"},"Build_B":{"f":"Build_B.bin","way":true},"Build_C":{"f":"../Build_A.bin"},"Build_D":{"f":"Build_D.bin"}}}`
+	pkg := pack(map[string]string{"models/models.json": list, "models/s.png": b.String(), "models/Build_A.bin": shape(2), "models/Build_B.bin": shape(3), "models/Build_D.bin": "short"})
+	if n, err := m.takeModels(pkg); n != 1 || err != nil {
+		t.Fatalf("shapes: %d %v", n, err)
+	}
+	if kept, _ := os.ReadFile(filepath.Join(m.models(), modelMap)); !strings.Contains(string(kept), `"m":""`) || strings.Contains(string(kept), "Build_B") || !isFile(filepath.Join(m.models(), "s.png")) {
+		t.Errorf("shapes: %s", kept)
+	}
+	if n, err := m.takeModels(pack(map[string]string{"x": "y"})); n != 0 || err != nil || !isFile(filepath.Join(m.models(), "Build_A.bin")) {
+		t.Errorf("a package without shapes: %d %v", n, err)
+	}
 	to := filepath.Join(t.TempDir(), "icons")
-	if err := restoreIcons(m.icons(), to); err != nil || !isFile(filepath.Join(to, iconMap)) {
+	if err := restoreFiles(m.icons(), to, iconMap, iconFile); err != nil || !isFile(filepath.Join(to, iconMap)) {
 		t.Errorf("restore: %v", err)
 	}
 }

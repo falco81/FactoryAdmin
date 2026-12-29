@@ -1,5 +1,17 @@
 # Changes
 
+## 1.7.0 (2026-12-29)
+
+Run `mod/build.ps1` again and upload the package on the page **Updates**. Without it the map looks the same as before.
+
+* The 3D map draws real shapes and surfaces of buildings instead of cylinders and boxes. The script takes them out of the game installed on your computer.
+  They are only in your package and on your server, never in FactoryAdmin
+* Buildings near the camera are drawn whole, farther ones coarse and the farthest as simple shapes. On a slower graphics card the distance gets shorter by itself
+* Belts, pipes and rails are put together from pieces of the right length
+* **Layers** can turn it off with **Buildings as in the game**
+* The colours of buildings are the default ones of the game, colours chosen by players are not shown yet
+* A backup of FactoryAdmin contains the shapes too
+
 ## 1.6.2 (2026-12-29)
 
 * Longer names of items were cut off and ran into the next picture in the list for giving items

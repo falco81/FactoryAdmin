@@ -7,7 +7,7 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 
 * **Factory map**: everything that is built, read from the newest save, with moving players, trains, vehicles and drones,
   search, layers and operations on the right mouse button. A picture of your own can lie under it
-* **3D view** of the factory in the browser: buildings, belts, pipes, rails and wires as simple shapes of about the real size,
+* **3D view** of the factory in the browser: buildings, belts, pipes, rails and wires as simple shapes of about the real size, or as in the game with your own build of FactoryAdmin Live,
   moving trains, vehicles, drones and players, a click tells what it is. The graphics card of the visitor draws it, the server
   only sends the places. It needs WebGL 2. The landscape is not in
   a saved game, the own mod measures it in the running game
@@ -55,7 +55,7 @@ places of players or the power grid. For these FactoryAdmin uses the mod
 | chat, messages, votes, rules of the chat, idle players | – | yes |
 
 An own mod, **FactoryAdmin Live**, changes the running game: items, inventories, places and powers of players, buildings, machines, unlocks, rules. Its
-package also brings pictures of items and buildings from the game. It has to be built on a Windows
+package also brings pictures of items and shapes of buildings from the game. It has to be built on a Windows
 computer once and after larger updates of the game, then its package is uploaded on the page Updates. The whole way, step by
 step, including what players have to install, is in [mod/README.md](mod/README.md).
 

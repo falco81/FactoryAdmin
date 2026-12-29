@@ -257,6 +257,7 @@ const EVENTS = {
     if (['overview', 'quick'].includes(S.view) || S.view === 'players' && other || was.script !== S.game.script || was.liveMod !== S.game.liveMod) refreshView();
   },
   icons() { loadIcons(); },
+  models() { if (G3.gl) loadModels().catch(report); },
   world() { mapChanged(); if (['world', 'factory', 'overview'].includes(S.view)) loadView().catch(() => {}); },
   mods() { if (S.view === 'updates') loadUpdate().then(() => { if (S.view === 'updates') refreshView(); }).catch(() => {}); if (S.view === 'mods') loadMods().then(() => { if (S.view === 'mods') refreshView(); }).catch(() => {}); },
   chat(m) {
