@@ -260,6 +260,8 @@ const TEXT = {
   mod_install_ask: ['Install {0}?', 'Nainstalovat {0}?'],
   mod_install_help: ['The mod is downloaded with everything it needs and checked. It is put into the game while the server is stopped.', 'Mod se stáhne se vším, co potřebuje, a zkontroluje. Do hry se dá, až když server stojí.'],
   mod_update_help: ['Players need the same versions, so tell them.', 'Hráči potřebují stejné verze, dej jim vědět.'], mod_found_n: ['Mods: {0}', 'Modů: {0}'],
+  mod_missing: ['Some mods are not installed', 'Některé mody nejsou nainstalované'], mod_missing_go: ['Install the missing mods', 'Doinstalovat chybějící mody'], mod_missing_ask: ['Install the missing mods?', 'Doinstalovat chybějící mody?'],
+  mod_missing_help: ['A restore leaves them out when the game has another version than in the backup. When the game has things of mods, load the save restored-… again after that.', 'Obnova je vynechá, když má hra jinou verzi než v záloze. Pokud jsou ve hře věci z modů, načti potom znovu sav restored-….'],
   mod_update_all_ask: ['Update the mods?', 'Aktualizovat mody?'], mod_update_all: ['Update all', 'Aktualizovat vše'], mod_update_to: ['Update to {0}', 'Aktualizovat na {0}'],
   mod_updates_n: ['Newer versions: {0}.', 'Novější verze: {0}.'], mod_updates_none: ['All mods are up to date.', 'Všechny mody jsou aktuální.'], mod_unfit: ['for another game version', 'pro jinou verzi hry'],
   gup_mods_help: ['Mods may not work with the new version until their authors update them.', 'Mody nemusí s novou verzí fungovat, dokud je autoři neaktualizují.'], next: ['Next', 'Další'], mods: ['Mods', 'Mody'],

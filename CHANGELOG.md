@@ -1,5 +1,11 @@
 # Changes
 
+## 1.9.4 (2026-12-29)
+
+* When a backup is restored on a server with another version of the game, its mods cannot be put back. The page Mods says
+  so now and installs them with one button, before there was no such button
+* The list of mods is restored also when they were installed without FactoryAdmin
+
 ## 1.9.3 (2026-12-29)
 
 * The 3D map makes coarse shapes for the distance itself where the game has none, so that large factories are drawn faster

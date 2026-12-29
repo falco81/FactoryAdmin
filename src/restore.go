@@ -471,6 +471,14 @@ func (b *backups) restore(ctx context.Context, file, password, by string, app, g
 			return updateFail("bak_database_back", err)
 		}
 	}
+	if text, err := b.srv.db.option(modsOption); app && err == nil && text == "" {
+		// Mods installed by other means are known only from their files. They must not be forgotten when those are not put back.
+		if have := installedIn(filepath.Join(in, "game/mods")); len(have) > 0 {
+			if err := b.srv.db.setJSONOption(modsOption, b.srv.mods.chosenOf(have)); err != nil {
+				log.Printf("backup: the list of mods: %v", err)
+			}
+		}
+	}
 	if app {
 		if p := filepath.Join(in, "app/terrain.gz"); isFile(p) {
 			if err := restoreLand(p, landFile); err != nil {
@@ -731,6 +739,11 @@ func runRestore(ctx context.Context, cfg *Config, args []string) error {
 	if err := b.restore(ctx, local, password, "root", only != "game", only != "app"); err != nil {
 		return restoreError(err)
 	}
+	if game := only != "app"; game && m.Mods && m.Build != gameBuild(cfg) {
+		if have := installedIn(srv.mods.dir()); len(have) == 0 {
+			fmt.Println("\nThe mods are not installed: Satisfactory has another version than in the backup. Open the page Mods and press \"Install the missing mods\".")
+		}
+	}
 	fmt.Println("\nThe backup was restored. What was here before is in " + b.beforeDir())
 	return nil
 }
@@ -828,7 +841,7 @@ const restoreText = "# Restoring the backup of @HOST@\n\n" +
 	"You need the password of the backups. Nobody can open the file without it.\n\n" +
 	"**In it:** the database of FactoryAdmin (administrators, settings, history of players), its configuration, " +
 	"the configuration of the game server, the running game, other saved games, blueprints, settings of mods, installed mods, mods of your own, " +
-	"the measured landscape and your picture of the map. In `system` there are files of the service of the game, only to look at.\n\n" +
+	"pictures of items, shapes of buildings, the landscape and your picture of the map. In `system` there are files of the service of the game, only to look at.\n\n" +
 	"**Not in it:** the programs themselves, the HTTPS certificate and its key, the settings of the firewall and the users of the system.\n\n" +
 	"## 1. The server still works\n\n" +
 	"Open the page *Backups* in FactoryAdmin and use *Restore from a file*, or *Backups there* at the place where the backups are.\n\n" +
@@ -841,7 +854,7 @@ const restoreText = "# Restoring the backup of @HOST@\n\n" +
 	"```bash\n/opt/FactoryAdmin/bin/factoryadmin restore @FILE@\n```\n\n" +
 	"```bash\n/opt/FactoryAdmin/bin/factoryadmin restore @FILE@ --yes\n```\n\n" +
 	"Sign in with an administrator from the backup. Your own HTTPS certificate belongs to `/etc/FactoryAdmin/tls/server.crt` and `server.key`. " +
-	"Mods are put back when Satisfactory has the same build as in the backup. Otherwise install them with the button *Update* on the page *Mods*, " +
+	"Mods are put back when Satisfactory has the same build as in the backup. Otherwise install them with the button *Install the missing mods* on the page *Mods*, " +
 	"and when the game has things of mods, load the saved game `restored-…` again after that.\n\n" +
 	"## Without FactoryAdmin\n\n" +
 	"`openssl` asks for the password. Saved games are in `FactoryAdmin-backup/game/saves`, the running one is `game/running.sav`:\n\n" +

@@ -113,12 +113,17 @@ func (m *mods) wanted() []wantedMod {
 		return out
 	}
 	// Nothing was changed here yet: mods installed by other means are kept, libraries find themselves.
-	have := installedIn(m.dir())
+	return m.chosenOf(installedIn(m.dir()))
+}
+
+// chosenOf leaves out the libraries that other mods need.
+func (m *mods) chosenOf(have []installedMod) []wantedMod {
+	out := []wantedMod{}
 	for _, x := range have {
 		if !slices.ContainsFunc(have, func(y installedMod) bool {
 			return slices.ContainsFunc(y.Needs, func(n need) bool { return n.Mod == x.Reference && !n.Optional })
 		}) {
-			out = append(out, wantedMod{Reference: x.Reference, Name: x.Name})
+			out = append(out, wantedMod{Reference: x.Reference, Name: x.Name, Own: isFile(filepath.Join(m.store(), "own", x.Reference+".zip"))})
 		}
 	}
 	return out
