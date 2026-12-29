@@ -1,0 +1,426 @@
+#include "LiveActions.h"
+
+#include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableStorage.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "FGCharacterPlayer.h"
+#include "FGDismantleInterface.h"
+#include "FGHealthComponent.h"
+#include "FGInventoryComponent.h"
+#include "FGPlayerState.h"
+#include "FGResourceSinkSubsystem.h"
+#include "FGSchematic.h"
+#include "FGSchematicManager.h"
+#include "FGTimeSubsystem.h"
+#include "GameFramework/PlayerController.h"
+#include "Registry/ModContentRegistry.h"
+#include "Resources/FGItemDescriptor.h"
+
+namespace
+{
+	UWorld* GameWorld()
+	{
+		for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		{
+			UWorld* World = Context.World();
+			if (World && World->IsGameWorld() && World->HasBegunPlay() && World->GetAuthGameMode())
+			{
+				return World;
+			}
+		}
+		return nullptr;
+	}
+
+	FString Text(const FJsonObject& In, const TCHAR* Field)
+	{
+		FString Value;
+		In.TryGetStringField(Field, Value);
+		return Value;
+	}
+
+	int32 Whole(const FJsonObject& In, const TCHAR* Field, int32 Otherwise)
+	{
+		int32 Value = Otherwise;
+		In.TryGetNumberField(Field, Value);
+		return Value;
+	}
+
+	FString IdOf(const APlayerState* State)
+	{
+		return State && State->GetUniqueId().IsValid() ? State->GetUniqueId()->ToString() : FString();
+	}
+
+	/** Players are named by the id of their account, names may be the same. */
+	AFGCharacterPlayer* PlayerOf(UWorld* World, const FString& Id)
+	{
+		if (Id.IsEmpty())
+		{
+			return nullptr;
+		}
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* Controller = It->Get();
+			if (Controller && IdOf(Controller->PlayerState) == Id)
+			{
+				return Cast<AFGCharacterPlayer>(Controller->GetPawn());
+			}
+		}
+		return nullptr;
+	}
+
+	/** Buildings are named like in a saved game, such as Build_ConstructorMk1_C_2147400000. */
+	AFGBuildable* BuildingOf(UWorld* World, const FString& Name)
+	{
+		if (Name.IsEmpty())
+		{
+			return nullptr;
+		}
+		for (TActorIterator<AFGBuildable> It(World); It; ++It)
+		{
+			if (It->GetName() == Name)
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	TSubclassOf<UFGItemDescriptor> ItemOf(UWorld* World, const FString& Name)
+	{
+		const UModContentRegistry* Registry = UModContentRegistry::Get(World);
+		if (!Registry || Name.IsEmpty())
+		{
+			return nullptr;
+		}
+		for (const FGameObjectRegistration& One : Registry->GetLoadedItemDescriptors())
+		{
+			UClass* Class = Cast<UClass>(One.RegisteredObject);
+			if (Class && Class->GetName() == Name)
+			{
+				return Class;
+			}
+		}
+		return nullptr;
+	}
+
+	UFGInventoryComponent* InventoryOf(UWorld* World, const FJsonObject& In)
+	{
+		if (const AFGCharacterPlayer* Player = PlayerOf(World, Text(In, TEXT("player"))))
+		{
+			return Player->GetInventory();
+		}
+		AFGBuildableStorage* Storage = Cast<AFGBuildableStorage>(BuildingOf(World, Text(In, TEXT("building"))));
+		return Storage ? Storage->GetStorageInventory() : nullptr;
+	}
+
+	void ListInventory(const UFGInventoryComponent* Inventory, FJsonObject& Out)
+	{
+		TArray<TSharedPtr<FJsonValue>> Slots;
+		for (int32 i = 0; i < Inventory->GetSizeLinear(); i++)
+		{
+			FInventoryStack Stack;
+			if (Inventory->GetStackFromIndex(i, Stack) && Stack.HasItems())
+			{
+				const TSharedRef<FJsonObject> Slot = MakeShared<FJsonObject>();
+				Slot->SetNumberField(TEXT("slot"), i);
+				Slot->SetStringField(TEXT("item"), Stack.Item.GetItemClass()->GetName());
+				Slot->SetNumberField(TEXT("count"), Stack.NumItems);
+				Slots.Add(MakeShared<FJsonValueObject>(Slot));
+			}
+		}
+		Out.SetNumberField(TEXT("size"), Inventory->GetSizeLinear());
+		Out.SetArrayField(TEXT("slots"), Slots);
+	}
+
+	using FAction = FString (*)(UWorld*, const FJsonObject&, FJsonObject&);
+
+	FString State(UWorld* World, const FJsonObject&, FJsonObject& Out)
+	{
+		TArray<TSharedPtr<FJsonValue>> Players;
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* Controller = It->Get();
+			if (!Controller || !Controller->PlayerState)
+			{
+				continue;
+			}
+			const TSharedRef<FJsonObject> One = MakeShared<FJsonObject>();
+			One->SetStringField(TEXT("id"), IdOf(Controller->PlayerState));
+			One->SetStringField(TEXT("name"), Controller->PlayerState->GetPlayerName());
+			if (const AFGCharacterPlayer* Player = Cast<AFGCharacterPlayer>(Controller->GetPawn()))
+			{
+				const FVector At = Player->GetActorLocation();
+				One->SetNumberField(TEXT("x"), At.X);
+				One->SetNumberField(TEXT("y"), At.Y);
+				One->SetNumberField(TEXT("z"), At.Z);
+				if (const UFGHealthComponent* Health = Player->GetHealthComponent())
+				{
+					One->SetNumberField(TEXT("health"), Health->GetCurrentHealth());
+					One->SetNumberField(TEXT("most"), Health->GetMaxHealth());
+				}
+			}
+			Players.Add(MakeShared<FJsonValueObject>(One));
+		}
+		Out.SetNumberField(TEXT("protocol"), 1);
+		Out.SetArrayField(TEXT("players"), Players);
+		return FString();
+	}
+
+	FString Items(UWorld* World, const FJsonObject&, FJsonObject& Out)
+	{
+		const UModContentRegistry* Registry = UModContentRegistry::Get(World);
+		if (!Registry)
+		{
+			return TEXT("not_ready");
+		}
+		TArray<TSharedPtr<FJsonValue>> List;
+		for (const FGameObjectRegistration& Each : Registry->GetLoadedItemDescriptors())
+		{
+			UClass* Class = Cast<UClass>(Each.RegisteredObject);
+			if (!Class || UFGItemDescriptor::GetForm(Class) != EResourceForm::RF_SOLID)
+			{
+				continue; // liquids do not fit into an inventory
+			}
+			const TSharedRef<FJsonObject> One = MakeShared<FJsonObject>();
+			One->SetStringField(TEXT("item"), Class->GetName());
+			One->SetStringField(TEXT("name"), UFGItemDescriptor::GetItemName(Class).ToString());
+			One->SetNumberField(TEXT("stack"), UFGItemDescriptor::GetStackSize(Class));
+			List.Add(MakeShared<FJsonValueObject>(One));
+		}
+		Out.SetArrayField(TEXT("items"), List);
+		return FString();
+	}
+
+	FString Inventory(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		const UFGInventoryComponent* Where = InventoryOf(World, In);
+		if (!Where)
+		{
+			return TEXT("no_inventory");
+		}
+		ListInventory(Where, Out);
+		return FString();
+	}
+
+	FString Give(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		UFGInventoryComponent* Where = InventoryOf(World, In);
+		const TSubclassOf<UFGItemDescriptor> Item = ItemOf(World, Text(In, TEXT("item")));
+		int32 Count = Whole(In, TEXT("count"), 0);
+		if (!Where)
+		{
+			return TEXT("no_inventory");
+		}
+		if (!Item || UFGItemDescriptor::GetForm(Item) != EResourceForm::RF_SOLID)
+		{
+			return TEXT("no_item");
+		}
+		if (Count < 1 || Count > 100000)
+		{
+			return TEXT("bad_count");
+		}
+		const int32 Most = FMath::Max(1, UFGItemDescriptor::GetStackSize(Item));
+		int32 Added = 0;
+		while (Count > 0)
+		{
+			const int32 Part = FMath::Min(Count, Most);
+			const int32 Done = Where->AddStack(FInventoryStack(Part, Item), true);
+			Added += Done;
+			Count -= Part;
+			if (Done < Part)
+			{
+				break; // full, the caller is told how many fitted
+			}
+		}
+		Out.SetNumberField(TEXT("added"), Added);
+		return FString();
+	}
+
+	FString Take(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		UFGInventoryComponent* Where = InventoryOf(World, In);
+		if (!Where)
+		{
+			return TEXT("no_inventory");
+		}
+		const int32 Slot = Whole(In, TEXT("slot"), -1);
+		FInventoryStack Stack;
+		if (Slot < 0 || Slot >= Where->GetSizeLinear() || !Where->GetStackFromIndex(Slot, Stack) || !Stack.HasItems())
+		{
+			return TEXT("empty_slot");
+		}
+		if (Stack.Item.GetItemClass()->GetName() != Text(In, TEXT("item")))
+		{
+			return TEXT("changed"); // somebody has moved things in the meantime
+		}
+		const int32 Count = FMath::Clamp(Whole(In, TEXT("count"), Stack.NumItems), 1, Stack.NumItems);
+		Where->RemoveFromIndex(Slot, Count);
+		Out.SetNumberField(TEXT("taken"), Count);
+		return FString();
+	}
+
+	FString Teleport(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		AFGCharacterPlayer* Player = PlayerOf(World, Text(In, TEXT("player")));
+		FVector To;
+		if (!Player)
+		{
+			return TEXT("no_player");
+		}
+		if (!In.TryGetNumberField(TEXT("x"), To.X) || !In.TryGetNumberField(TEXT("y"), To.Y) || !In.TryGetNumberField(TEXT("z"), To.Z) || To.ContainsNaN() || To.GetAbsMax() > 1000000.0)
+		{
+			return TEXT("bad_place");
+		}
+		return Player->TeleportTo(To, Player->GetActorRotation()) ? FString() : FString(TEXT("no_room"));
+	}
+
+	FString Heal(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		const AFGCharacterPlayer* Player = PlayerOf(World, Text(In, TEXT("player")));
+		UFGHealthComponent* Health = Player ? Player->GetHealthComponent() : nullptr;
+		if (!Health || Health->IsDead())
+		{
+			return TEXT("no_player");
+		}
+		Health->Heal(Health->GetMaxHealth());
+		return FString();
+	}
+
+	/** Takes a building down. What was in it and what it cost goes to a player when one is given and it fits. */
+	FString Dismantle(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		AFGBuildable* Building = BuildingOf(World, Text(In, TEXT("building")));
+		if (!Building || !Building->Implements<UFGDismantleInterface>())
+		{
+			return TEXT("no_building");
+		}
+		if (!IFGDismantleInterface::Execute_CanDismantle(Building))
+		{
+			return TEXT("not_allowed");
+		}
+		TArray<FInventoryStack> Refund;
+		const FString To = Text(In, TEXT("player"));
+		if (!To.IsEmpty())
+		{
+			const AFGCharacterPlayer* Player = PlayerOf(World, To);
+			if (!Player)
+			{
+				return TEXT("no_player");
+			}
+			IFGDismantleInterface::Execute_GetDismantleRefund(Building, Refund, false);
+			if (!Player->GetInventory()->HasEnoughSpaceForStacks(Refund))
+			{
+				return TEXT("no_space");
+			}
+			Player->GetInventory()->AddStacks(Refund);
+		}
+		IFGDismantleInterface::Execute_Dismantle(Building);
+		Out.SetNumberField(TEXT("refunded"), Refund.Num());
+		return FString();
+	}
+
+	FString Schematics(UWorld* World, const FJsonObject&, FJsonObject& Out)
+	{
+		const AFGSchematicManager* Manager = AFGSchematicManager::Get(World);
+		if (!Manager)
+		{
+			return TEXT("not_ready");
+		}
+		TArray<TSubclassOf<UFGSchematic>> All;
+		Manager->GetAllSchematics(All);
+		TArray<TSharedPtr<FJsonValue>> List;
+		for (const TSubclassOf<UFGSchematic>& Each : All)
+		{
+			if (!Each)
+			{
+				continue;
+			}
+			const TSharedRef<FJsonObject> One = MakeShared<FJsonObject>();
+			One->SetStringField(TEXT("schematic"), Each->GetName());
+			One->SetStringField(TEXT("name"), UFGSchematic::GetSchematicDisplayName(Each).ToString());
+			One->SetNumberField(TEXT("type"), static_cast<int32>(UFGSchematic::GetType(Each)));
+			One->SetNumberField(TEXT("tier"), UFGSchematic::GetTechTier(Each));
+			One->SetBoolField(TEXT("have"), Manager->IsSchematicPurchased(Each));
+			List.Add(MakeShared<FJsonValueObject>(One));
+		}
+		Out.SetArrayField(TEXT("schematics"), List);
+		return FString();
+	}
+
+	FString Unlock(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		AFGSchematicManager* Manager = AFGSchematicManager::Get(World);
+		if (!Manager)
+		{
+			return TEXT("not_ready");
+		}
+		const FString Name = Text(In, TEXT("schematic"));
+		TArray<TSubclassOf<UFGSchematic>> All;
+		Manager->GetAllSchematics(All);
+		for (const TSubclassOf<UFGSchematic>& Each : All)
+		{
+			if (Each && Each->GetName() == Name)
+			{
+				if (!Manager->IsSchematicPurchased(Each))
+				{
+					Manager->GiveAccessToSchematic(Each, nullptr);
+				}
+				return FString();
+			}
+		}
+		return TEXT("no_schematic");
+	}
+
+	FString Coupons(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(World);
+		const int32 Count = Whole(In, TEXT("count"), 0);
+		if (!Sink)
+		{
+			return TEXT("not_ready");
+		}
+		if (Count < 1 || Count > 100000)
+		{
+			return TEXT("bad_count");
+		}
+		Sink->AddResourceSinkCoupons(Count, false);
+		Out.SetNumberField(TEXT("coupons"), Sink->GetNumCoupons());
+		return FString();
+	}
+
+	FString Time(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		AFGTimeOfDaySubsystem* Clock = AFGTimeOfDaySubsystem::Get(World);
+		double Hours = -1;
+		if (!Clock)
+		{
+			return TEXT("not_ready");
+		}
+		if (!In.TryGetNumberField(TEXT("hours"), Hours) || !(Hours >= 0 && Hours < 24))
+		{
+			return TEXT("bad_time");
+		}
+		Clock->SetDaySeconds(static_cast<float>(Hours * 3600));
+		return FString();
+	}
+}
+
+FString LiveActions::Run(const FJsonObject& In, FJsonObject& Out)
+{
+	static const TMap<FString, FAction> Actions = {
+		{TEXT("state"), &State}, {TEXT("items"), &Items}, {TEXT("inventory"), &Inventory}, {TEXT("give"), &Give}, {TEXT("take"), &Take},
+		{TEXT("teleport"), &Teleport}, {TEXT("heal"), &Heal}, {TEXT("dismantle"), &Dismantle}, {TEXT("schematics"), &Schematics},
+		{TEXT("unlock"), &Unlock}, {TEXT("coupons"), &Coupons}, {TEXT("time"), &Time},
+	};
+	const FAction* Action = Actions.Find(Text(In, TEXT("action")));
+	if (!Action)
+	{
+		return TEXT("bad_action");
+	}
+	UWorld* World = GameWorld();
+	return World ? (*Action)(World, In, Out) : FString(TEXT("not_ready"));
+}

@@ -1,0 +1,36 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"SemVersion": "0.1.0",
+	"GameVersion": ">=520140",
+	"AcceptsAnyRemoteVersion": true,
+	"RequiredOnRemote": false,
+	"FriendlyName": "FactoryAdmin Live",
+	"Description": "Lets FactoryAdmin on the same machine change the running game: items, inventories, places of players, buildings, unlocks",
+	"Category": "Modding",
+	"CreatedBy": "falco81",
+	"DocsURL": "https://github.com/falco81/FactoryAdmin",
+	"SupportURL": "https://github.com/falco81/FactoryAdmin/issues",
+	"CanContainContent": false,
+	"Installed": false,
+	"BuiltInInitialFeatureState": "Active",
+	"Modules": [
+		{
+			"Name": "FactoryAdminLive",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"TargetAllowList": [
+				"Editor",
+				"Server"
+			]
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "SML",
+			"Enabled": true,
+			"SemVersion": "^3.12.1"
+		}
+	]
+}
