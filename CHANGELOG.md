@@ -1,5 +1,16 @@
 # Changes
 
+## 1.8.1 (2026-12-29)
+
+Only the application changes, the package of FactoryAdmin Live stays as it is.
+
+* The 3D map no longer jumps between simple and real shapes while the camera turns or comes nearer. What is drawn depends on how large it looks,
+  a part changes back later than it has changed, and belts and rails do not take the room of machines any more
+* Simple shapes in the distance have the colour of the real ones
+* The sea goes on to the horizon instead of ending at the border of the land, and fog lies where the world of the game ends
+* Huge rocks that the game has far behind the border as its horizon are not drawn, they floated in the air
+* While shapes are being loaded, the picture changes a few times a second instead of after each file
+
 ## 1.8.0 (2026-12-29)
 
 Run `mod/build.ps1` again and upload the package on the page **Updates**. Without it the map looks the same as before.

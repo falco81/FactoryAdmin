@@ -73,9 +73,11 @@ const SKY_V = `#version 300 es
 precision highp float; layout(location=0) in vec2 p; uniform vec3 front, right, up; uniform vec2 wide; out vec3 d;
 void main() { vec2 q = p * 2.0 - 1.0; d = front + right * q.x * wide.x + up * q.y * wide.y; gl_Position = vec4(q, 0.9999999, 1); }`;
 const SKY_F = `#version 300 es
-precision highp float; in vec3 d; out vec4 frag;
+precision highp float; in vec3 d; uniform bool abyss; out vec4 frag;
 ${LIGHT}
 void main() { vec3 v = normalize(d); vec3 c = depth(v);
+  if (abyss && v.z < -0.001 && eye.z > -340.0) { // fog lies under the edge of the world
+    float t = (-350.0 - eye.z) / v.z; vec2 q = (eye.xy + v.xy * t) * 0.00045; float k = noise(q) * 0.5 + noise(q * 2.7 + 5.0) * 0.3 + noise(q * 7.0) * 0.2; c = mix(heaven(vec3(v.xy, 0.02)), mix(vec3(0.55, 0.62, 0.66), vec3(0.66, 0.72, 0.75), smoothstep(0.25, 0.8, k)), exp(-t * fog * 0.8)); }
   if (v.z > 0.02) { vec2 q = v.xy / (v.z + 0.12) * 1.6; float k = noise(q) * 0.5 + noise(q * 2.3 + 7.0) * 0.3 + noise(q * 5.1) * 0.2; c = mix(c, vec3(0.97, 0.97, 0.95), smoothstep(0.52, 0.85, k) * 0.55 * smoothstep(0.02, 0.25, v.z)); }
   c = mix(c, vec3(1.0, 0.96, 0.86), smoothstep(0.9996, 0.9998, dot(v, SUN))); frag = vec4(c, 1); }`;
 const GROUND_V = `#version 300 es
@@ -272,7 +274,7 @@ function giveLight({u}) {
 }
 function drawSky() {
   const gl = G3.gl, {p, u} = G3.sky; gl.useProgram(p); giveLight(G3.sky); gl.bindVertexArray(G3.floorVao); gl.disable(gl.DEPTH_TEST); const f = Math.tan(0.42);
-  gl.uniform3fv(u.front, G3.front); gl.uniform3fv(u.right, G3.right); gl.uniform3fv(u.up, G3.up); gl.uniform2f(u.wide, f * G3.cv.width / G3.cv.height, f); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST);
+  gl.uniform1i(u.abyss, WILD.on && landShown() ? 1 : 0); gl.uniform3fv(u.front, G3.front); gl.uniform3fv(u.right, G3.right); gl.uniform3fv(u.up, G3.up); gl.uniform2f(u.wide, f * G3.cv.width / G3.cv.height, f); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST);
 }
 /** The factory as the sun sees it, around the place that is looked at. What is behind something there is in a shadow. */
 function makeShade() {
@@ -295,6 +297,7 @@ function makeShade() {
 }
 const fogNow = () => 0.35 / Math.max(2500, G3.far * 3);
 function drawGround() {
+  if (WILD.on && landShown()) { drawSea(); return; }
   const gl = G3.gl, {p, u} = G3.floor;
   if (M.picture && G3.picture !== M.picture) {
     if (G3.texture) gl.deleteTexture(G3.texture);
@@ -320,12 +323,12 @@ function drawParts(mode) {
   const gl = G3.gl, {p, u} = G3.parts; gl.useProgram(p); gl.bindVertexArray(G3.vao);
   giveLight(G3.parts); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
   const lively = [...G3.moving.values()], hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
-  const draw = (shape, from, count, base, plan, stride = 24) => {
+  const draw = (shape, from, count, base, plan, stride = 24, tone = null) => {
     gl.uniform1i(u.plan, plan || 0);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, from * stride); gl.vertexAttribPointer(3, 4, gl.SHORT, true, stride, from * stride + 16); if (stride === 28) gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24);
     gl.uniform1i(u.along, shape.along); gl.uniform1f(u.whole, shape.whole || 1); gl.uniform1i(u.base, base);
     for (const s of shape.pieces) {
-      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode === 0) gl.uniform3fv(u.colour, s[8] || (s[8] = rgb(s[7]))); gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
+      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode === 0) { const c = s[8] || (s[8] = rgb(s[7])); gl.uniform3fv(u.colour, tone ? tone.map((v, i) => v * 0.85 + c[i] * 0.15) : c); } gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
       gl.drawArraysInstanced(gl.TRIANGLES, ...G3.forms[s[0]], count);
     }
   };
@@ -334,7 +337,7 @@ function drawParts(mode) {
   for (const g of G3.groups) if (!hidden(g) && !(real && g.model)) draw(g.shape, g.from, g.count, g.from + 1, g.plan);
   if (real) { // the farthest ones of those that have a real shape
     gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.enableVertexAttribArray(4); gl.vertexAttribDivisor(4, 1);
-    for (const g of G3.groups) if (!hidden(g) && g.model && g.model.n[2]) draw(g.shape, g.model.from[2], g.model.n[2], -1, g.plan, 28);
+    for (const g of G3.groups) if (!hidden(g) && g.model && g.model.n[2]) draw(g.shape, g.model.from[2], g.model.n[2], -1, g.plan, 28, mode ? null : toneOf(g.model.s));
     gl.disableVertexAttribArray(4); gl.vertexAttribI4ui(4, 0, 0, 0, 0);
   }
   if (lively.length) {

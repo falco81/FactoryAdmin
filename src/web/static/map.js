@@ -102,7 +102,7 @@ function renderMap() {
   const sx = (x) => W / 2 + (x - M.x) * M.scale, sy = (y) => H / 2 + (y - M.y) * M.scale;
   ctx.fillStyle = '#11161b'; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#1b232a'; ctx.fillRect(sx(WORLD.x0), sy(WORLD.y0), w * M.scale, hh * M.scale);
-  const land = landShown() && relief(); if (land) { ctx.imageSmoothingEnabled = true; ctx.drawImage(land, sx(LAND.x), sy(LAND.y), LAND.side * LAND.step * M.scale, LAND.side * LAND.step * M.scale); }
+  const land = landShown() && relief(); if (land) { ctx.imageSmoothingEnabled = true; const sea = seaPicture(); if (sea) ctx.drawImage(sea, sx(MEASURED.x), sy(MEASURED.y), MEASURED.side * MEASURED.step * M.scale, MEASURED.side * MEASURED.step * M.scale); ctx.drawImage(land, sx(LAND.x), sy(LAND.y), LAND.side * LAND.step * M.scale, LAND.side * LAND.step * M.scale); }
   if (M.picture && !M.off.has('picture')) { ctx.imageSmoothingEnabled = M.scale < 2; ctx.globalAlpha = 0.8; ctx.drawImage(M.picture, sx(WORLD.x0), sy(WORLD.y0), w * M.scale, hh * M.scale); ctx.globalAlpha = 1; }
   // a grid that fits the zoom, with numbers in metres at the edges
   const step = [8, 40, 100, 200, 500, 1000].find((s) => s * M.scale > 70 * k) || 1000;

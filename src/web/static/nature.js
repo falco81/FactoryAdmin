@@ -41,7 +41,7 @@ async function loadNature() {
       const [height, water, picture, layers, things] = await Promise.all([data('height.bin'), data('water.bin'), bitmap('ground.png'), bitmap('layers.png'), data('things.bin')]);
       const l = joinLand(g, summed(height, g.side), summed(water, MEASURED.side)); // LAND is of this landscape from now on
       if (G3.gl) forgetNature(G3.gl);
-      Object.assign(WILD, {on: true, materials: d.materials, picture, layers, means: g.means, things, count: d.shapes.reduce((n, s) => n + s.n, 0), soilSent: false, changed: true, choice: null});
+      Object.assign(WILD, {on: true, sea: l.sea, materials: d.materials, picture, layers, means: g.means, things, count: d.shapes.reduce((n, s) => n + s.n, 0), soilSent: false, changed: true, choice: null});
       l.pieces = landPieces(l); WILD.shapes = d.shapes.map((s) => sortThings(s, things)); G3.land = l; G3.landNew = true; M.relief = null; WILD.built = -1; ask3D(); repaintMap(); showLand();
     } catch (e) { WILD.version = old; throw e; }
   } finally { WILD.loading = false; }
@@ -61,13 +61,45 @@ function joinLand(g, height, water) {
     const u0 = Math.floor(us[x]); let z = LAND.none; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const u = u0 + i, v = v0 + j; if (u >= 0 && v >= 0 && u < W && v < W && raw[v * W + u] > z) z = raw[v * W + u]; }
     w[k] = z === LAND.none ? z : Math.max(-32766, Math.min(32767, Math.round(z * 0.1 / unit)));
   } }
-  return {height: a, water: w};
+  return {height: a, water: w, sea: openSea(raw)};
+}
+/** The open sea goes on behind the border of the world: a small map of where it is, one point for every 16 metres. */
+function openSea(raw) {
+  const W = MEASURED.side, n = W / 4, o = new Uint8Array(n * n), count = new Map();
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const z = raw[(y * 4 + 2) * W + x * 4 + 2]; if (z > -195 && z < -140) { o[y * n + x] = 255; count.set(z, (count.get(z) || 0) + 1); } }
+  const spread = (from, step, most) => { let k = 0; while (k < most && !o[from + k * step]) k++; if (k < most) for (let i = 0; i < k; i++) o[from + i * step] = 255; };
+  for (let y = 0; y < n; y++) { spread(y * n, 1, 45); spread(y * n + n - 1, -1, 22); } for (let x = 0; x < n; x++) { spread(x, n, 22); spread((n - 1) * n + x, -n, 22); }
+  const level = [...count].sort((a, b) => b[1] - a[1])[0]; return level ? {n, map: o, level: level[0] * 0.1 - 0.4} : null;
+}
+/** The sea for the flat map. */
+function seaPicture() {
+  const s = WILD.sea; if (!WILD.on || !s) return null; if (s.picture) return s.picture;
+  const c = document.createElement('canvas'); c.width = c.height = s.n; const x = c.getContext('2d'), d = x.createImageData(s.n, s.n); s.map.forEach((v, i) => { if (v) d.data.set([26, 62, 88, 255], i * 4); }); x.putImageData(d, 0, 0); return s.picture = c;
+}
+const SEA_F = `#version 300 es
+precision highp float; precision highp int; precision highp isampler2D; in vec3 w; in vec2 uv; uniform isampler2D land; uniform sampler2D sea; uniform vec4 field, around; out vec4 frag;
+${LIGHT}
+bool dry(ivec2 i) { return min(i.x, i.y) >= 0 && max(i.x, i.y) < int(field.w) && texelFetch(land, i, 0).r > -32767; }
+void main() {
+  vec2 g = w.xy + eye.xy; if (texture(sea, (g - around.xy) / around.zw).r < 0.5) discard;
+  ivec2 i = ivec2(floor((g - field.xy) / field.z)); if (dry(i + ivec2(20, 0)) && dry(i - ivec2(20, 0)) && dry(i + ivec2(0, 20)) && dry(i - ivec2(0, 20))) discard; // the bottom is known there
+  float far = length(w); vec3 to = normalize(-w); vec2 r = vec2(noise(g * 0.5) - 0.5, noise(g * 0.5 + 40.0) - 0.5) * 0.12 * clamp(1.2 - far * 0.002, 0.0, 1.0); vec3 k = normalize(vec3(r, 1)), up = reflect(-to, k); up.z = abs(up.z);
+  vec3 c = mix(vec3(0.04, 0.2, 0.32), heaven(up), 0.06 + 0.7 * pow(1.0 - max(dot(k, to), 0.0), 4.0)) + pow(max(dot(k, normalize(to + SUN)), 0.0), 220.0) * vec3(1.0, 0.9, 0.7) * 0.7;
+  frag = vec4(haze(c, w), 1.0 - smoothstep(11000.0, 15500.0, length(w)));
+}`;
+function drawSea() {
+  const s = WILD.sea; if (!WILD.on || !s || !landShown() || M.off.has('water')) return;
+  const gl = G3.gl, {p, u} = G3.sea, W = MEASURED; sendLand(); gl.useProgram(p); giveLight(G3.sea); gl.activeTexture(gl.TEXTURE0);
+  if (!s.tex || s.gl !== gl) { s.gl = gl; s.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, s.n, s.n, 0, gl.RED, gl.UNSIGNED_BYTE, s.map); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); }
+  gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.uniform1i(u.sea, 0); gl.uniform1i(u.shade, 1); gl.uniform1i(u.land, 2); gl.uniform4f(u.around, W.x, W.y, W.side * W.step, W.side * W.step); gl.uniform4f(u.field, LAND.x, LAND.y, LAND.step, LAND.side); gl.uniform4f(u.box, G3.eye[0] - 5000, G3.eye[1] - 5000, G3.eye[0] + 5000, G3.eye[1] + 5000); gl.uniform1f(u.height, s.level);
+  gl.bindVertexArray(G3.floorVao); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.disable(gl.BLEND);
 }
 /** Things of one shape in squares of 128 m. They are already sorted by them. */
 function sortThings(s, buffer) {
   const f = new Float32Array(buffer), b = new Uint16Array(buffer), cells = [], half = (x) => { const e = x >> 10 & 31, m = x & 1023; return e ? 2 ** (e - 15) * (1 + m / 1024) : m / 2 ** 24; }; let c = null, key = '';
-  for (let i = s.at; i < s.at + s.n; i++) {
+  for (let i = s.at; i < s.at + s.n; i++) { // huge rocks behind the border are only the horizon of the game, on a map they would float in the air
     const x = f[i * 7], y = f[i * 7 + 1], z = f[i * 7 + 2], to = Math.floor(x / 128) + '|' + Math.floor(y / 128), size = s.r * Math.max(half(b[i * 14 + 10]), half(b[i * 14 + 11]), half(b[i * 14 + 12]));
+    if (x < WORLD.x0 - 100 || x > WORLD.x1 + 100 || y < WORLD.y0 - 100 || y > WORLD.y1 + 100 || size > 250) { key = ''; continue; }
     if (to !== key) { key = to; cells.push(c = {from: i, n: 0, size: 0, box: [x, y, z, x, y, z]}); }
     c.n++; c.size = Math.max(c.size, size); [x, y, z].forEach((v, k) => { c.box[k] = Math.min(c.box[k], v); c.box[k + 3] = Math.max(c.box[k + 3], v); });
   }
@@ -78,7 +110,7 @@ function sortThings(s, buffer) {
 /* ---- the graphics card ---- */
 
 function startNature(gl, program) {
-  G3.nature = program(NATURE_V, NATURE_F); const {p, u} = G3.nature; gl.useProgram(p); gl.uniform1i(u.shade, 1); gl.uniform1i(u.skin, 4); gl.uniform1i(u.mask, 5);
+  G3.sea = program(GROUND_V, SEA_F); G3.nature = program(NATURE_V, NATURE_F); const {p, u} = G3.nature; gl.useProgram(p); gl.uniform1i(u.shade, 1); gl.uniform1i(u.skin, 4); gl.uniform1i(u.mask, 5);
   Object.assign(WILD, {buffer: gl.createBuffer(), soilSent: false, soil: null, changed: true, choice: null}); for (const s of WILD.shapes) s.shape = {asked: false, lods: null, file: s.shape.file};
 }
 function forgetNature(gl) {
@@ -124,13 +156,13 @@ function chooseThings() {
     for (const c of s.cells) {
       const d = [c.at[0] - e[0], c.at[1] - e[1], c.at[2] - e[2]], far = Math.hypot(...d), gap = Math.max(1, far - c.reach); if (gap > 9000) continue;
       if (far > c.reach + 250 && Math.acos(Math.max(-1, Math.min(1, dot3(d, f) / far))) > wide + Math.asin(Math.min(1, c.reach / far))) continue;
-      const look = c.size / gap * (tree ? 0.45 : 1); if (look < 0.0035) continue; const near = c.size / gap > 0.16, l = o.lods && o.lods[near ? 0 : o.lods.length - 1];
+      const look = c.size / gap * (tree ? 0.45 : 1); if (look < 0.0035) { c.seen = false; continue; } const near = c.near = c.size / gap > (c.near ? 0.12 : 0.16), l = o.lods && o.lods[near ? 0 : o.lods.length - 1];
       seen.push([s, c, look, near]); bins[bin(look)] += (l ? l.cost : tree ? 300 : 500) * c.n;
     }
   }
   let sum = 0, b = 199; for (; b > 0 && sum + bins[b] < 5e6 * MODELS.power; b--) sum += bins[b];
-  const least = b ? 2 ** ((b + 1) / STEP) / 4096 : 0, groups = new Map(); let total = 0;
-  for (const [s, c, look, near] of seen) { if (look < least) continue; if (!s.shape.lods) { askShape(s.shape); continue; } if (!s.shape.lods.length) continue; const k = groups.get(s) || groups.set(s, [[], []]).get(s); k[near ? 0 : 1].push(c); total += c.n; }
+  const least = WILD.least = calm(WILD.least, Math.max(0.0035, b ? 2 ** ((b + 1) / STEP) / 4096 : 0)), groups = new Map(); let total = 0;
+  for (const [s, c, look, near] of seen) { if (!(c.seen = look >= least * (c.seen ? 0.8 : 1))) continue; if (!s.shape.lods) { askShape(s.shape); continue; } if (!s.shape.lods.length) continue; const k = groups.get(s) || groups.set(s, [[], []]).get(s); k[near ? 0 : 1].push(c); total += c.n; }
   if (!WILD.out || WILD.out.length < total * 7) WILD.out = new Uint32Array(Math.ceil(total * 1.3 + 16) * 7);
   const out = WILD.out, all = new Uint32Array(WILD.things), real = new Float32Array(WILD.things), list = []; let to = 0;
   for (const [s, k] of groups) k.forEach((cells, lod) => {

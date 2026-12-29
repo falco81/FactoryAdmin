@@ -63,7 +63,7 @@ function drawLand(wet, plain) {
   const gl = G3.gl, {p, u} = G3.field, size = LAND.piece * LAND.step, lists = G3.nets.map(() => []), half = size * 0.8; sendLand();
   for (const [x, y, low, high] of G3.land.pieces) {
     const mx = LAND.x + x * LAND.step + size / 2 - G3.eye[0], my = LAND.y + y * LAND.step + size / 2 - G3.eye[1], mz = (low + high) / 2 - G3.eye[2], d = Math.hypot(mx, my, mz), r = Math.hypot(half, (high - low) / 2) + 20;
-    if (d > 9000 || !(plain && G3.view === G3.sunView) && mx * G3.front[0] + my * G3.front[1] + mz * G3.front[2] < -r) continue;
+    if (d > 14000 || !(plain && G3.view === G3.sunView) && mx * G3.front[0] + my * G3.front[1] + mz * G3.front[2] < -r) continue;
     const l = Math.max(LAND.piece < 64 ? 1 : 0, d < 380 ? 0 : d < 800 ? 1 : d < 1700 ? 2 : d < 3400 ? 3 : 4); lists[l].push(x, y, LAND.piece / G3.nets[l].cells);
   }
   gl.useProgram(p); giveLight(G3.field); gl.uniform4f(u.field, LAND.x, LAND.y, LAND.step, LAND.side); gl.uniform1i(u.wet, wet ? 1 : 0); gl.uniform1i(u.plain, plain ? 1 : 0); gl.uniform1f(u.unit, LAND.unit); gl.uniform1i(u.piece, LAND.piece); useSoil(u);
@@ -82,7 +82,7 @@ function relief() {
   const soil = WILD.on && WILD.picture ? (() => { const k = document.createElement('canvas'); k.width = k.height = n; const x = k.getContext('2d', {willReadFrequently: true}); x.drawImage(WILD.picture, 0, 0, n, n); return x.getImageData(0, 0, n, n).data; })() : null, metre = LAND.unit * 10, steep = 0.006 * 4 / (LAND.step * skip);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const k = (y * LAND.side + x) * skip, at = (y * n + x) * 4, z = height[k], w = water[k]; if (z === LAND.none && w === LAND.none) continue;
-    if (z === LAND.void && w === LAND.none) { o[at] = 24; o[at + 1] = 31; o[at + 2] = 39; o[at + 3] = 255; continue; }
+    if (z === LAND.void && w === LAND.none) { if (WILD.on) continue; o[at] = 24; o[at + 1] = 31; o[at + 2] = 39; o[at + 3] = 255; continue; }
     const l = x && height[k - skip] > LAND.void ? height[k - skip] : z, u = y && height[k - LAND.side * skip] > LAND.void ? height[k - LAND.side * skip] : z, s = Math.max(0.45, Math.min(1.4, 0.95 + ((z - l) + (z - u)) * metre * steep)), high = Math.max(0, Math.min(1, (z * metre + 200) / 3500)), wet = w !== LAND.none && w > z;
     const deep = Math.min(1, (w - z) * metre / 300), rgb = wet ? [52 - 26 * deep, 104 - 42 * deep, 122 - 34 * deep] : (soil ? [soil[at], soil[at + 1], soil[at + 2]] : [66 + 62 * high, 76 + 42 * high, 54 + 48 * high]).map((v) => v * s); o[at] = rgb[0]; o[at + 1] = rgb[1]; o[at + 2] = rgb[2]; o[at + 3] = 255;
   }

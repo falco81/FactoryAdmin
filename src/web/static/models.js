@@ -1,8 +1,8 @@
 'use strict';
 /* Real shapes and surfaces of buildings for the 3D map. They come from the game of the administrator with the package of the own mod,
-   see mod/pictures/Models.cs. Near buildings are drawn whole, farther ones coarse and the rest stays as the simple shapes. */
+   see mod/pictures/Models.cs. What looks large is drawn whole, smaller things coarse and the smallest ones stay as the simple shapes in the same colour. */
 
-const MODELS = {classes: null, materials: [], version: '', shapes: new Map(), textures: new Map(), busy: 0, wait: [], power: 1, slow: 0, choice: null, changed: true};
+const MODELS = {classes: null, materials: [], version: '', shapes: new Map(), textures: new Map(), busy: 0, wait: [], power: 1, slow: 0, rest: 0, hold: 30000, raised: false, choice: null, changed: true};
 const LACQUER = [[0.98, 0.579, 0.292], [0.314, 0.366, 0.637]]; // what is not painted in the game has these two colours
 
 const SOLID_V = `#version 300 es
@@ -64,7 +64,7 @@ function fetchModel(name, done) {
   // surfaces go first, they belong to shapes that are already seen
   MODELS.wait[done.blob ? 'unshift' : 'push'](() => {
     MODELS.busy++; fetch(modelUrl(name), {credentials: 'same-origin'}).then((r) => { if (!r.ok) throw new Error(name + ': ' + r.status); return done.blob ? r.blob().then((b) => createImageBitmap(b, {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})) : r.arrayBuffer(); })
-      .then((b) => { if (version === from.version && gl === G3.gl && !gl.isContextLost()) { done.then(b); from.changed = true; ask3D(); } }).catch((e) => console.warn(e)).finally(() => { MODELS.busy--; next(); });
+      .then((b) => { if (version === from.version && gl === G3.gl && !gl.isContextLost()) { done.then(b); if (!from.soon) from.soon = setTimeout(() => { from.soon = 0; from.changed = true; ask3D(); }, 250); } }).catch((e) => console.warn(e)).finally(() => { MODELS.busy--; next(); });
   });
   next();
 }
@@ -97,7 +97,10 @@ function textureOf(name, place, mirrored) {
     if (many) {
       const w = b.width, high = Math.floor(b.height / count), c = new OffscreenCanvas(w, high), ctx = c.getContext('2d'); gl.texStorage3D(target, Math.floor(Math.log2(Math.max(w, high))) + 1, gl.RGBA8, w, high, 9);
       for (let i = 0; i < 9; i++) { ctx.drawImage(b, 0, -(i % count) * high); gl.texSubImage3D(target, 0, 0, 0, i, w, high, 1, gl.RGBA, gl.UNSIGNED_BYTE, c); }
-    } else gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
+    } else {
+      gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b); const c = new OffscreenCanvas(8, 8), ctx = c.getContext('2d', {willReadFrequently: true}); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(b, 0, 0, 8, 8);
+      const d = ctx.getImageData(0, 0, 8, 8).data; x.mean = [0, 1, 2].map((k) => { let sum = 0; for (let i = k; i < 256; i += 4) sum += d[i]; return sum / 64 / 255; });
+    }
     b.close(); gl.generateMipmap(target); gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(target, k, mirrored ? gl.MIRRORED_REPEAT : gl.REPEAT);
     if (MODELS.smooth) gl.texParameterf(target, MODELS.smooth.TEXTURE_MAX_ANISOTROPY_EXT, 4); gl.activeTexture(gl.TEXTURE0); x.tex = tex;
   }});
@@ -107,32 +110,61 @@ function textureOf(name, place, mirrored) {
 /** Parts that lie along a way are repeated, so that long ones are not stretched. */
 const copiesOf = (s, along, len) => along ? Math.max(1, Math.min(40, Math.round(Math.abs(len) / Math.max(0.2, s.size[along === 1 ? 0 : 2])))) : 1;
 
-/** Decides again what is near whenever the camera has moved a bit: [near, coarse, simple] of each group, one after another in one buffer. */
+/** The mean colour of a shape for its simple form in the distance, so that the change is hardly seen. */
+function toneOf(s) {
+  if (s.tone !== undefined) return s.tone; const sum = [0, 0, 0]; let all = 0;
+  for (const [n, , numbers] of s.lods[s.lods.length - 1].parts) {
+    const m = MODELS.materials[n]; if (m.k === 3) continue; let c = m.k === 1 ? LACQUER[0] : m.c;
+    if (m.k === 0) { const x = MODELS.textures.get(m.t); if (!x || !x.mean) return null; c = x.mean.map((v, i) => v * m.c[i]); }
+    c.forEach((v, i) => { sum[i] += v * numbers; }); all += numbers;
+  }
+  return s.tone = all ? sum.map((v) => v / all) : null;
+}
+
+/** On a slow graphics card there is less detail. It comes back only after a while, or it would go up and down for ever. */
+function minePower(dt) {
+  if (!dt || MODELS.busy) return; const now = performance.now(); MODELS.slow = MODELS.slow * 0.9 + Math.min(dt, 0.3) * 0.1;
+  if (MODELS.slow > 0.05 && MODELS.power > 0.12) { MODELS.power *= 0.75; if (MODELS.raised) MODELS.hold *= 3; MODELS.raised = false; }
+  else if (MODELS.slow < 0.02 && MODELS.power < 1 && now - MODELS.rest > MODELS.hold) { MODELS.power = Math.min(1, MODELS.power * 1.3); MODELS.raised = true; } else return;
+  MODELS.slow = 0.03; MODELS.rest = now; MODELS.changed = true;
+}
+/** A new limit is taken only when it differs a lot from the last one. */
+const calm = (was, now) => was && Math.abs(Math.log2(now / was)) < 0.4 ? was : now;
+
+/** Decides again how much is drawn of each part whenever the camera has moved a bit. It depends on how large the part looks:
+    [whole, coarse, simple] of each group, one after another in one buffer. A part changes back later than it has changed. */
 function chooseParts(dt) {
   if (!modelsOn() || !G3.count) { MODELS.choice = null; return; }
-  if (dt) { MODELS.slow = MODELS.slow * 0.9 + dt * 0.1; if (MODELS.slow > 0.05 && MODELS.power > 0.12) { MODELS.power *= 0.8; MODELS.slow = 0.03; MODELS.changed = true; } else if (MODELS.slow < 0.02 && MODELS.power < 1) { MODELS.power = Math.min(1, MODELS.power * 1.02); } }
+  minePower(dt);
   const e = G3.eye, was = MODELS.eye, off = [...M.off].join(); if (!MODELS.changed && was && MODELS.stamp === G3.stamp && MODELS.off === off && Math.hypot(e[0] - was[0], e[1] - was[1], e[2] - was[2]) < Math.max(1.5, G3.far * 0.05)) return;
+  if (MODELS.stamp !== G3.stamp || !MODELS.level || MODELS.level.length !== G3.count) MODELS.level = new Uint8Array(G3.count).fill(2);
   Object.assign(MODELS, {eye: [...e], stamp: G3.stamp, off, changed: false});
-  const v = G3.values, words = MODELS.words && MODELS.words.buffer === v.buffer ? MODELS.words : MODELS.words = new Uint32Array(v.buffer, v.byteOffset, G3.count * 6), STEP = 8, bucket = (d) => Math.min(127, Math.floor(Math.log2(d + 1) * STEP)), costs = [new Float64Array(128), new Float64Array(128)], list = [], NEAR = 120, FAR = 900;
-  const distance = (i) => Math.hypot(v[i * 6] - e[0], v[i * 6 + 1] - e[1], v[i * 6 + 2] - e[2]);
+  const v = G3.values, words = MODELS.words && MODELS.words.buffer === v.buffer ? MODELS.words : MODELS.words = new Uint32Array(v.buffer, v.byteOffset, G3.count * 6), {level} = MODELS, STEP = 8, bins = [new Float64Array(160), new Float64Array(160)], list = [], WHOLE = 0.05, COARSE = 0.006;
+  const looks = (i, r, long) => r / Math.max(1, Math.hypot(v[i * 6] - e[0], v[i * 6 + 1] - e[1], v[i * 6 + 2] - e[2]) - long);
   for (const g of G3.groups) {
-    g.model = null; if (M.off.has(g.kind) || M.off.has(g.cls)) continue; const s = modelOf(g.cls); if (!s) continue;
-    if (!s.lods) { for (let i = 0; i < g.count; i++) if (distance(g.from + i) < FAR) { askShape(s); break; } continue; }
-    const near = s.lods[0].cost, coarse = s.lods[s.lods.length - 1].cost, along = g.shape.along; list.push([g, s]);
-    for (let i = g.from; i < g.from + g.count; i++) { const d = distance(i), b = bucket(d), n = copiesOf(s, along, v[i * 6 + 3] || g.shape.whole || 1); costs[0][b] += near * n; costs[1][b] += coarse * n; }
+    g.model = null; if (M.off.has(g.kind) || M.off.has(g.cls)) continue; const s = modelOf(g.cls); if (!s) continue; const along = g.shape.along;
+    if (!s.lods) { for (let i = g.from; i < g.from + g.count; i++) if (looks(i, 4, along ? Math.abs(v[i * 6 + 3]) : 0) > COARSE) { askShape(s); break; } continue; }
+    const near = s.lods[0].cost, coarse = s.lods[s.lods.length - 1].cost, [x, y, z] = s.size, r = Math.min(60, Math.max(1, Math.hypot(along === 1 ? 0 : x, y, along === 2 ? 0 : z) / 2)); list.push([g, s, r]);
+    for (let i = g.from; i < g.from + g.count; i++) {
+      const len = Math.abs(v[i * 6 + 3] || g.shape.whole || 1), a = looks(i, r, along ? len : r); if (a < COARSE * 0.8) continue; const b = Math.max(0, Math.min(159, Math.floor(Math.log2(a * 1024) * STEP))), n = copiesOf(s, along, len);
+      bins[0][b] += near * n; bins[1][b] += coarse * n;
+    }
   }
-  const reach = (cost, most, limit, from) => { let sum = 0, b = from; for (; b < 128; b++) { sum += cost[b]; if (sum > most) break; } return Math.min(limit, 2 ** (b / STEP) - 1); };
-  const r0 = reach(costs[0], 2.5e6 * MODELS.power, NEAR, 0), r1 = Math.max(r0, reach(costs[1], 2e6 * MODELS.power, FAR, bucket(r0)));
-  const where = new Map(); let total = 0;
-  for (const [g, s] of list) { // count first, then write
-    const n = [0, 0, 0], along = g.shape.along; for (let i = g.from; i < g.from + g.count; i++) { const d = distance(i), k = d < r0 ? 0 : d < r1 ? 1 : 2; n[k] += k === 2 ? 1 : copiesOf(s, along, v[i * 6 + 3] || g.shape.whole || 1); }
-    where.set(g, n); g.model = {s, from: [total, total + n[0], total + n[0] + n[1]], n}; total += n[0] + n[1] + n[2];
+  const limit = (cost, most, least) => { let sum = 0, b = 159; for (; b >= 0; b--) { sum += cost[b]; if (sum > most) break; } return Math.max(least, b < 0 ? 0 : 2 ** ((b + 1) / STEP) / 1024); };
+  const l0 = MODELS.l0 = calm(MODELS.l0, limit(bins[0], 5e6 * MODELS.power, WHOLE)), l1 = MODELS.l1 = Math.min(l0, calm(MODELS.l1, limit(bins[1], 9e6 * MODELS.power, COARSE)));
+  let total = 0;
+  for (const [g, s, r] of list) { // count first, then write
+    const n = [0, 0, 0], along = g.shape.along;
+    for (let i = g.from; i < g.from + g.count; i++) {
+      const len = Math.abs(v[i * 6 + 3] || g.shape.whole || 1), a = looks(i, r, along ? len : r), old = level[i], k = level[i] = a > l0 * (old === 0 ? 0.8 : 1) ? 0 : a > l1 * (old < 2 ? 0.8 : 1) ? 1 : 2; n[k] += k === 2 ? 1 : copiesOf(s, along, len);
+    }
+    g.model = {s, from: [total, total + n[0], total + n[0] + n[1]], n}; total += n[0] + n[1] + n[2];
   }
   if (!MODELS.out || MODELS.out.length < total * 7) MODELS.out = new Uint32Array(Math.ceil(total * 1.3) * 7); const out = MODELS.out, real = new Float32Array(out.buffer);
   for (const [g, s] of list) {
     const at = [...g.model.from], along = g.shape.along;
     for (let i = g.from; i < g.from + g.count; i++) {
-      const d = distance(i), k = d < r0 ? 0 : d < r1 ? 1 : 2, len = v[i * 6 + 3] || g.shape.whole || 1, n = k === 2 ? 1 : copiesOf(s, along, len); let way = null;
+      const k = level[i], len = v[i * 6 + 3] || g.shape.whole || 1, n = k === 2 ? 1 : copiesOf(s, along, len); let way = null;
       if (n > 1) { const q = [words[i * 6 + 4], words[i * 6 + 5]], half = (x) => (x << 16 >> 16) / 32767, x = half(q[0]), y = half(q[0] >>> 16), z = half(q[1]), w = half(q[1] >>> 16); way = along === 1 ? [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)] : [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]; }
       for (let c = 0; c < n; c++) {
         const o = at[k]++ * 7; for (let j = 0; j < 6; j++) out[o + j] = words[i * 6 + j]; out[o + 6] = i + 1;
@@ -140,7 +172,7 @@ function chooseParts(dt) {
       }
     }
   }
-  const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, total * 7), gl.DYNAMIC_DRAW); MODELS.choice = {total, near: r0, far: r1};
+  const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, total * 7), gl.DYNAMIC_DRAW); MODELS.choice = {total, whole: l0, coarse: l1};
 }
 
 /** Surfaces one after another; the glass is drawn last, because what is behind it is seen. */
