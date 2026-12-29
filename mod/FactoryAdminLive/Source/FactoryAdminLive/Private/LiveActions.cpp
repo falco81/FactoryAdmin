@@ -509,7 +509,10 @@ namespace
 			Around.Radius = ScoutReach;
 			TArray<FWorldPartitionStreamingQuerySource> Places;
 			Places.Add(Around);
-			return Partition && Partition->IsStreamingCompleted(EWorldPartitionRuntimeCellState::Activated, Places, false);
+			// Headers of the engine only announce the states, so the value is looked up by its name.
+			const UEnum* States = FindObject<UEnum>(nullptr, TEXT("/Script/Engine.EWorldPartitionRuntimeCellState"));
+			const int64 Activated = States ? States->GetValueByNameString(TEXT("Activated")) : INDEX_NONE;
+			return Partition && Activated != INDEX_NONE && Partition->IsStreamingCompleted(static_cast<EWorldPartitionRuntimeCellState>(Activated), Places, false);
 		}
 		for (UActorComponent* Component : Scout->GetComponents())
 		{
