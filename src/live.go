@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Ficsit Remote Monitoring answers on the port of the game only when the game accepts its function, which
@@ -45,6 +47,23 @@ func setMapValue(text, field, name, value string) string {
 
 func portFree(port string) bool {
 	l, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
+}
+
+// portQuiet is stricter than portFree: a port with connections of the last run, which the system keeps for a
+// minute, is not free. Programs that do not ask to share it, such as the engine of the game, cannot open it.
+func portQuiet(port string) bool {
+	c := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) (err error) {
+		if e := raw.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 0) }); e != nil {
+			return e
+		}
+		return err
+	}}
+	l, err := c.Listen(context.Background(), "tcp", ":"+port)
 	if err != nil {
 		return false
 	}

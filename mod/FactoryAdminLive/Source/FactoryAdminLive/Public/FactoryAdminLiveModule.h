@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "HttpResultCallback.h"
 #include "HttpRouteHandle.h"
 #include "Modules/ModuleManager.h"
@@ -18,10 +19,14 @@ public:
 
 private:
 	void Listen();
+	bool TryListen();
 	bool Handle(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete);
 
 	FDelegateHandle Started;
 	TSharedPtr<IHttpRouter> Router;
 	FHttpRouteHandle Route;
 	FString Token;
+	FTSTicker::FDelegateHandle Again;
+	int32 Port = 0;
+	int32 Tries = 0;
 };

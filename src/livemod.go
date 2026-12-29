@@ -88,7 +88,7 @@ func (m *mods) connectOwn() error {
 		return nil
 	}
 	before := m.ownAccess()
-	a, changed := chooseAccess(before, portFree)
+	a, changed := chooseAccess(before, portQuiet)
 	if !a.valid() {
 		return errors.New("no port is free for the mod")
 	}

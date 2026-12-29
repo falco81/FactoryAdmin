@@ -1,5 +1,11 @@
 # Changes
 
+## 1.5.2 (2026-12-29)
+
+* FactoryAdmin Live could stay without its port after a restart of the server and then did not answer. FactoryAdmin now gives it a port
+  without remains of connections, and FactoryAdmin Live 0.2.1 tries again when the port cannot be opened
+* FactoryAdmin Live 0.2.1 opens its port also when the game runs with `-multihome=::`. Build it with `mod/build.ps1`
+
 ## 1.5.1 (2026-12-29)
 
 * `./install` prepares a new game server so that it listens on IPv6 as well as IPv4, when the system has IPv6. Before, a name with an
