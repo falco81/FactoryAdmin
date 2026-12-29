@@ -242,7 +242,7 @@ func (m *mods) writePending() error {
 	if m.srv.serviceActive() {
 		return nil
 	}
-	return errors.Join(m.usePrepared(), putRight(m.dir()))
+	return errors.Join(m.usePrepared(), putRight(m.dir()), m.wakeLive())
 }
 
 func (m *mods) usePrepared() error {
@@ -853,6 +853,9 @@ func (m *mods) liveState() string {
 	at := func(p string) bool { return isFile(filepath.Join(m.dir(), p, liveMod, liveMod+".uplugin")) }
 	switch {
 	case at(featureMods):
+		if b, _ := os.ReadFile(userSettings(m.srv.cfg)); !frmStarts.Match(b) {
+			return "web"
+		}
 		return "silent"
 	case at(""):
 		if x := misplaced(installedIn(m.dir())); slices.ContainsFunc(x, func(y installedMod) bool { return y.Reference == liveMod }) {
@@ -865,7 +868,7 @@ func (m *mods) liveState() string {
 	return ""
 }
 
-var liveLines = regexp.MustCompile(`(?i)FicsitRemoteMonitoring|LogFRM|GameFeature|LogPluginManager: (Error|Warning)|LogSatisfactoryModLoader: (Error|Fatal)|BuildId|dlopen`)
+var liveLines = regexp.MustCompile(`(?i)FicsitRemoteMonitoring|LogFRM|LogHttpServer|GameFeature|LogPluginManager: (Error|Warning)|LogSatisfactoryModLoader: (Error|Fatal)|BuildId|dlopen`)
 
 // getLiveReason tells what is known about a mod with live data that does not answer.
 func (s *server) getLiveReason(w http.ResponseWriter, _ *http.Request, _ *Admin) {

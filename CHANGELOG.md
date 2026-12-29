@@ -1,5 +1,12 @@
 # Changes
 
+## 1.1.1 (2026-12-29)
+
+* Live data with Satisfactory 1.2.6, which does not know the function of Ficsit Remote Monitoring on the port of the game
+  (`bad_function`). FactoryAdmin turns on the web server of the mod with the next restart from FactoryAdmin and uses that. If
+  its port 8080 is taken, it picks a free one. The port is closed from outside by the firewall table of FactoryAdmin, unless
+  the web server had been turned on before
+
 ## 1.1.0 (2026-12-29)
 
 * The catalogue of mods has categories with numbers, the best known mods first, filtering by tags, ordering and pictures,

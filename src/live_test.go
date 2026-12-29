@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func modPackage(t *testing.T, ref, plugin string) string {
@@ -83,6 +84,10 @@ func TestLiveCommands(t *testing.T) {
 	}))
 	defer game.Close()
 	mod := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if web && r.Method == http.MethodGet && r.URL.Path == "/getPlayer" {
+			io.WriteString(w, `[]`)
+			return
+		}
 		if !web || r.URL.Path != "/sendChatMessage" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -103,9 +108,13 @@ func TestLiveCommands(t *testing.T) {
 	if !g.probe(context.Background(), GameInfo{}) {
 		t.Error("an answer that cannot be read is an answer")
 	}
-	players = `{"errorCode":"function_not_found","errorMessage":"x"}`
-	if g.probe(context.Background(), GameInfo{Script: true}) || !strings.Contains(g.frmLast, "function_not_found") {
-		t.Error("a missing mod", g.frmLast)
+	web, players = false, `{"errorCode":"bad_function","errorMessage":"Payload JSON function 'frm' not found"}`
+	if g.probe(context.Background(), GameInfo{Script: true}) {
+		t.Error("nobody answers")
+	}
+	web = true // what Satisfactory 1.2.6 does
+	if g.useWeb(false); !g.probe(context.Background(), GameInfo{}) || !g.frmByWeb {
+		t.Error("the web server of the mod answers")
 	}
 	g.info.Script = true
 	for _, key := range []string{"SeCret123", "", "unknown"} {
@@ -114,8 +123,35 @@ func TestLiveCommands(t *testing.T) {
 			t.Errorf("the game wants %q: %v", key, err)
 		}
 	}
+	g.useWeb(false)
 	mod.Close()
+	players = `{"errorCode":"bad_function"}`
+	if g.probe(context.Background(), GameInfo{Script: true}) || !strings.Contains(g.frmLast, "bad_function") || !strings.Contains(g.frmLast, "web server") {
+		t.Error("both ways are closed", g.frmLast)
+	}
 	if err := g.say(context.Background(), "Server", "x", colour{}); err != codeError("live_locked") {
 		t.Error(err)
+	}
+}
+
+func TestSetMapValue(t *testing.T) {
+	const key, head = "FicsitRemoteMonitoring.Server.uWS.Autostart", "[" + userSection + "]\n"
+	for in, want := range map[string]string{
+		"":                            `mIntValues=(("` + key + `", 1))`,
+		head + "mIntValues=()\nx=1\n": `mIntValues=(("` + key + `", 1))`,
+		head + `mIntValues=(("FG.A", 5),("FG.B", 0))` + "\nx=1\n":               `mIntValues=(("FG.A", 5),("FG.B", 0),("` + key + `", 1))`,
+		head + `mIntValues=(("FG.A", 5),("` + key + `", 0),("FG.B", 0))` + "\n": `mIntValues=(("FG.A", 5),("` + key + `", 1),("FG.B", 0))`,
+	} {
+		got := setMapValue(in, "mIntValues", key, "1")
+		if !strings.Contains(got, want+"\n") || strings.Count(got, "mIntValues") != 1 || !strings.Contains(got, head) || !frmStarts.MatchString(got) || strings.Contains(in, "x=1") != strings.Contains(got, "x=1") {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+	s, err := firewallScript(firewallFile{Ports: []int{7777, 8888}, Closed: []int{8080}}, time.Now())
+	if err != nil || !strings.Contains(s, `iifname != "lo" tcp dport 8080 drop`) {
+		t.Error(s, err)
+	}
+	if _, err := firewallScript(firewallFile{Ports: []int{7777}, Closed: []int{22}}, time.Now()); err == nil {
+		t.Error("a port of the system")
 	}
 }

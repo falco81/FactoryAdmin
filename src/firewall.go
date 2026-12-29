@@ -47,6 +47,7 @@ type blocks struct{ srv *server }
 
 type firewallFile struct {
 	Ports   []int `json:"ports"`
+	Closed  []int `json:"closed"` // only for this computer
 	Blocked []struct {
 		IP    string    `json:"ip"`
 		Until time.Time `json:"until"`
@@ -79,6 +80,7 @@ func (b *blocks) list(short bool) []block {
 func (b *blocks) apply(ctx context.Context) error {
 	var f firewallFile
 	f.Ports = gamePorts(b.srv.cfg)
+	b.srv.db.jsonOption(closedOption, &f.Closed)
 	for _, x := range b.list(true) {
 		e := struct {
 			IP    string    `json:"ip"`
@@ -233,8 +235,15 @@ func firewallScript(f firewallFile, now time.Time) (string, error) {
 		}
 		b.WriteString("\t}\n")
 	}
+	closed := ""
+	for _, p := range f.Closed {
+		if p < 1024 || p > 65535 || slices.Contains(f.Ports, p) {
+			return "", fmt.Errorf("port %d", p)
+		}
+		closed += fmt.Sprintf("\t\tiifname != \"lo\" tcp dport %d drop\n", p)
+	}
 	p := strings.Join(ports, ", ")
-	fmt.Fprintf(b, "\tchain input {\n\t\ttype filter hook input priority -10; policy accept;\n")
+	fmt.Fprintf(b, "\tchain input {\n\t\ttype filter hook input priority -10; policy accept;\n%s", closed)
 	fmt.Fprintf(b, "\t\tmeta l4proto { tcp, udp } th dport { %s } ip saddr @blocked4 drop\n", p)
 	fmt.Fprintf(b, "\t\tmeta l4proto { tcp, udp } th dport { %s } ip6 saddr @blocked6 drop\n\t}\n}\n", p)
 	return b.String(), nil

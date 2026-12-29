@@ -97,19 +97,20 @@ type Game struct {
 	hub *Hub
 	web *http.Client
 
-	mu      sync.RWMutex
-	info    GameInfo
-	clients []Client
-	nextID  uint32
-	token   string
-	frmAuth string
-	frmPort string
-	frmLast string // why live data do not work
-	liveMod func() string
-	tagOf   func(key string) string
-	loading loading
-	sent    []string // own messages that come back in the chat of the game
-	lastMsg float64
+	mu       sync.RWMutex
+	info     GameInfo
+	clients  []Client
+	nextID   uint32
+	token    string
+	frmAuth  string
+	frmPort  string
+	frmByWeb bool   // the port of the game does not know the mod, its web server does
+	frmLast  string // why live data do not work
+	liveMod  func() string
+	tagOf    func(key string) string
+	loading  loading
+	sent     []string // own messages that come back in the chat of the game
+	lastMsg  float64
 
 	onChat   func(ChatMessage)
 	onClient func(Client)
@@ -254,29 +255,63 @@ func (g *Game) frm(ctx context.Context, endpoint string, data, out any) error {
 		}
 		return decodeAnswer(res, out)
 	}
-	if data == nil { // reading is open to everybody, so no header that the game could dislike
+	g.mu.RLock()
+	web := g.frmByWeb
+	g.mu.RUnlock()
+	if web {
+		if err = g.frmWeb(ctx, endpoint, key, data, out); !errors.Is(err, errNoWeb) {
+			return webRefusal(err)
+		}
+		g.useWeb(false)
+	}
+	if data == nil || key == "" { // reading is open to everybody
 		err = ask()
-		var no *apiError
-		if errors.As(err, &no) && g.frmWeb(ctx, endpoint, "", nil, out) == nil {
+	} else {
+		err = ask(key)
+	}
+	if refused(err) && data != nil {
+		// Changes need the token. Version 1.5.6 of the mod never tells it to the part behind the port of
+		// the game, which then compares the header with an empty text.
+		if err = ask(""); err == nil {
 			return nil
 		}
+	}
+	if !refused(err) && !unknownFunction(err) {
 		return err
 	}
-	if key != "" {
-		err = ask(key)
-	} else {
-		err = ask()
+	second := g.frmWeb(ctx, endpoint, key, data, out)
+	if !errors.Is(second, errNoWeb) {
+		if unknownFunction(err) { // the game does not know the mod, so do not ask it every time
+			g.useWeb(true)
+		}
+		return webRefusal(second)
 	}
-	if !refused(err) {
-		return err
+	if data != nil {
+		return codeError("live_locked")
 	}
-	// Changes need the token. Version 1.5.6 of the mod never tells it to the part behind the port of the
-	// game, which then compares the header with an empty text.
-	if err = ask(""); err == nil {
-		return nil
-	}
-	return g.frmWeb(ctx, endpoint, key, data, out)
+	return fmt.Errorf("%w; %w", err, second)
 }
+
+func (g *Game) useWeb(on bool) {
+	g.mu.Lock()
+	g.frmByWeb = on
+	g.mu.Unlock()
+}
+
+// unknownFunction tells that the mod has not added its function to the port of the game.
+func unknownFunction(err error) bool {
+	var a *apiError
+	return errors.As(err, &a) && (a.code == "bad_function" || strings.Contains(a.code, "function_not_found") || a.code == "unknown_function")
+}
+
+func webRefusal(err error) error {
+	if refused(err) {
+		return codeError("live_locked")
+	}
+	return err
+}
+
+var errNoWeb = errors.New("the web server of the mod does not run")
 
 const frmHeader = "X-FRM-Authorization"
 
@@ -312,12 +347,13 @@ func (g *Game) frmWeb(ctx context.Context, endpoint, key string, data, out any) 
 	}
 	res, err := g.web.Do(r)
 	if err != nil {
-		return codeError("live_locked")
+		var dial *net.OpError
+		if errors.As(err, &dial) && dial.Op == "dial" {
+			return fmt.Errorf("%w (port %s)", errNoWeb, port)
+		}
+		return fmt.Errorf("%w: %w", errOffline, err)
 	}
-	if err = decodeAnswer(res, out); refused(err) {
-		return codeError("live_locked")
-	}
-	return err
+	return decodeAnswer(res, out)
 }
 
 var errNoLive = codeError("live_off")
@@ -590,7 +626,7 @@ func (g *Game) frmSettings() {
 			key = string(m[1])
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(g.cfg.GameDir, "FactoryGame/Saved/Config/LinuxServer/GameUserSettings.ini")); err == nil {
+	if b, err := os.ReadFile(userSettings(g.cfg)); err == nil {
 		if m := frmNewToken.FindSubmatch(b); m != nil {
 			key = string(m[1])
 		}
@@ -603,7 +639,6 @@ func (g *Game) frmSettings() {
 	g.mu.Unlock()
 }
 
-// probe finds out whether Ficsit Remote Monitoring answers.
 // frmTold keeps the last answer that was not usable. It tells whether it is a new one.
 func (g *Game) frmTold(err error) bool {
 	g.mu.Lock()
@@ -613,6 +648,7 @@ func (g *Game) frmTold(err error) bool {
 	return was != g.frmLast
 }
 
+// probe finds out whether Ficsit Remote Monitoring answers.
 func (g *Game) probe(ctx context.Context, old GameInfo) bool {
 	g.frmSettings()
 	var players []struct {
