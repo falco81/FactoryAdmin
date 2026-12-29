@@ -6,7 +6,8 @@ players and storages, teleport and heal players, take buildings down, unlock sch
 **State: the source is written against the headers of SML 3.12.1, but it has not been compiled or run yet.** FactoryAdmin does
 not use it yet and the package does not contain it.
 
-* Players do not need the mod, it is only on the server.
+* Players do not need this mod, it is only on the server. They do need the Satisfactory Mod Loader, because the game does not
+  let anybody without it join a server with mods. Players on consoles cannot have it.
 * It listens on 127.0.0.1 only, and only when `FactoryGame/Saved/FactoryAdmin/live.json` has a port and a token of at least
   32 characters: `{"port": 8190, "token": "..."}`. Every request must carry the token in `X-FactoryAdmin-Token`.
 * Requests are `POST /live` with JSON such as `{"action": "give", "player": "<id>", "item": "Desc_IronPlate_C", "count": 100}`.
