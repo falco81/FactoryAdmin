@@ -48,6 +48,10 @@ places of players or the power grid. For these FactoryAdmin uses the mod
 | factory | what is built and unlocked | live figures and control |
 | chat, messages, votes, rules of the chat, idle players | – | yes |
 
+An own mod, **FactoryAdmin Live**, will change the running game: items, inventories, buildings. It has to be built on a Windows
+computer once and after larger updates of the game, then its package is uploaded on the page Updates. The whole way, step by
+step, including what players have to install, is in [mod/README.md](mod/README.md).
+
 Satisfactory has no kick and no ban. FactoryAdmin blocks the address in the firewall instead, only for the ports of the
 game and in a table of its own (`inet factoryadmin`). A kick lasts two minutes, then the player may return. A banned player
 who returns from another address is recognised by the account and blocked again. Players behind one address share the block.

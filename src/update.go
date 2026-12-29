@@ -529,6 +529,7 @@ func (s *server) getUpdate(w http.ResponseWriter, r *http.Request, _ *Admin) {
 			"plan": s.db.plan("game"), "found": s.lastCheck(r.Context(), "game"),
 		},
 		"catalogue": map[string]any{"plan": s.db.plan("catalogue")},
+		"live":      s.mods.ownState(r.Context()),
 		"mods":      map[string]any{"plan": s.db.plan("mods"), "found": s.lastCheck(r.Context(), "mods")},
 	})
 }

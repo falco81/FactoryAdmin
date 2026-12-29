@@ -1,9 +1,7 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -83,12 +81,7 @@ func (m *mods) wakeLive() error {
 	}
 	text = setMapValue(text, "mIntValues", "FicsitRemoteMonitoring.Server.uWS.Autostart", "1")
 	if n, _ := strconv.Atoi(port); n >= 1024 {
-		if err := m.srv.db.setOption(closedOption, "["+port+"]"); err != nil {
-			return err
-		}
-		if err := m.srv.blocks.apply(context.Background()); err != nil {
-			log.Printf("port %s of the mod is not closed from outside: %v", port, err)
-		}
+		m.closePort(n, 0)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 		return err

@@ -1,5 +1,16 @@
 # Changes
 
+## 1.4.0 (2026-12-29)
+
+* **FactoryAdmin Live** on the page Updates: upload the package of the own mod, FactoryAdmin installs it with a fitting
+  Satisfactory Mod Loader, updates the other mods, restarts the game and shows whether the mod answers. The port and the secret of
+  the mod are prepared automatically and the port is closed from outside. Controls for the running game are not there yet
+* A package for a newer game than the server has is refused, because the server would not start with it
+* What uploaded mods need is now taken from the catalogue in a version that suits them, and an uploaded package replaces the older
+  one only after everything it needs has been found
+* `mod/build.ps1` can be run again after every update of the game: it takes the newest script, source and mod loader by itself
+* The whole way from an empty Windows computer to a server with the mod and players who can join is described in `mod/README.md`
+
 ## 1.3.0 (2026-12-29)
 
 * **3D view** of the factory on the page Live factory: foundations, walls, machines, belts with their curves, pipes, rails and

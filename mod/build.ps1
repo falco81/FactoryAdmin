@@ -1,20 +1,25 @@
 <#
 Builds the mod FactoryAdmin Live for the Linux dedicated server on Windows.
 
-    powershell -ExecutionPolicy Bypass -File build.ps1 [-Folder D:\Modding] [-CheckOnly]
+    powershell -ExecutionPolicy Bypass -File build.ps1 [-Folder D:\Modding] [-Sml v3.12.1] [-CheckOnly]
 
 It needs programs that you install by hand, see README.md next to this file. The script checks them first and says what is
 missing. It then downloads the modding project and the source of the mod next to itself, or into the given folder, builds
-them and puts the result and the logs into the folder "result". It can be run again at any time, finished parts are not repeated.
+them and puts the result and the logs into the folder "result".
+
+Run it again after an update of the game or of the mod. It takes its own newest version, the newest source of the mod and the
+newest Satisfactory Mod Loader (another one can be chosen with -Sml), and builds only what has changed. When the game has moved
+to another engine or another Wwise, it stops and says what to install.
 #>
 param(
     [string]$Folder = '',
+    [string]$Sml = '',
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
-$SmlTag = 'v3.12.1'
-$EngineName = '5.6.1-CSS'
+$EngineName = '5.6.1-CSS'       # these are only for the first run, later the modding project says what it needs
 $Wwise = '2025.1.6.9117'
+$FirstWwise = $Wwise
 $Mod = 'FactoryAdminLive'
 
 function Say($Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }
@@ -39,7 +44,17 @@ $Uproject = "$Project\FactoryGame.uproject"
 $Source = "$Folder\FactoryAdmin"
 $Result = "$Folder\result"
 
+if ($Sml -and $Sml -notmatch '^v\d+\.\d+\.\d+$') { Stop-Build 'The version of the mod loader has the form v3.12.1' }
+
 # ---- what must be installed ----
+function Read-Needs {
+    if (-not (Test-Path $Uproject)) { return }
+    $script:EngineName = (Get-Content -Raw $Uproject | ConvertFrom-Json).EngineAssociation
+    $steps = "$Project\.github\workflows\build.yml"
+    if ((Test-Path $steps) -and ((Get-Content -Raw $steps) -match '--sdk-version "([0-9.]+)"')) { $script:Wwise = $Matches[1] }
+}
+
+function Test-Installed {
 Say 'Checking what is installed'
 $missing = @()
 
@@ -57,15 +72,18 @@ if ($builds) {
     if ($entry) { $engine = "$($entry.Value)".Replace('/', '\').TrimEnd('\') }
 }
 if (-not $engine -and (Test-Path 'C:\Program Files\Unreal Engine - CSS\Engine')) { $engine = 'C:\Program Files\Unreal Engine - CSS' }
+if ($engine -and (Test-Path "$engine\Engine\Build\Build.version")) {
+    $v = Get-Content -Raw "$engine\Engine\Build\Build.version" | ConvertFrom-Json
+    if (-not $EngineName.StartsWith("$($v.MajorVersion).$($v.MinorVersion).$($v.PatchVersion)")) { $engine = $null }
+}
 if (-not $engine -or -not (Test-Path "$engine\Engine\Build\BatchFiles\RunUAT.bat")) { $missing += "Unreal Engine $EngineName`: https://github.com/satisfactorymodding/UnrealEngine/releases" }
 
+$toolchain = 'v25'
+if ($engine -and (Test-Path "$engine\Engine\Config\Linux\Linux_SDK.json") -and ((Get-Content -Raw "$engine\Engine\Config\Linux\Linux_SDK.json") -match '"MainVersion"\s*:\s*"(v\d+)')) { $toolchain = $Matches[1] }
 $clang = [Environment]::GetEnvironmentVariable('LINUX_MULTIARCH_ROOT', 'Machine')
 if (-not $clang) { $clang = $env:LINUX_MULTIARCH_ROOT }
-if (-not $clang -or -not (Test-Path $clang)) { $missing += 'Cross-compile toolchain for Linux v25 (clang 18.1.0)' }
-else {
-    $env:LINUX_MULTIARCH_ROOT = $clang
-    if ($clang -notmatch 'v25') { Write-Host "Warning: the toolchain is $clang, version v25 is expected" -ForegroundColor Yellow }
-}
+if (-not $clang -or -not (Test-Path $clang) -or $clang -notmatch "$toolchain(_|\b)") { $missing += "Cross-compile toolchain for Linux $toolchain, which Unreal Engine $EngineName needs" }
+else { $env:LINUX_MULTIARCH_ROOT = $clang }
 
 if ($missing.Count) {
     Write-Host 'Install these first, the steps are in README.md. Then open a new window and run the script again:' -ForegroundColor Yellow
@@ -81,19 +99,64 @@ $drive = Get-PSDrive -Name $Folder.Substring(0, 1)
 $free = [math]::Round($drive.Free / 1GB)
 Write-Host "Free space on $($drive.Name): $free GB"
 if ($free -lt 40) { Write-Host 'Warning: there may not be enough space' -ForegroundColor Yellow }
+$script:engine = $engine
+}
+Read-Needs
+Test-Installed
 if ($CheckOnly) { Write-Host 'Everything is there.' -ForegroundColor Green; exit 0 }
 
 # ---- sources ----
 New-Item -ItemType Directory -Force $Folder, $Result | Out-Null
-if (-not (Test-Path $Uproject)) {
-    Say "Downloading the modding project $SmlTag"
-    if (Invoke-Program git @('-c', 'advice.detachedHead=false', 'clone', '-c', 'core.longpaths=true', '--quiet', '--depth', '1', '--branch', $SmlTag, 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git', $Project)) { Stop-Build 'The modding project could not be downloaded.' }
-}
 Say 'Downloading the newest source of the mod'
 if (Test-Path "$Source\.git") { $failed = Invoke-Program git @('-C', $Source, 'pull', '--ff-only') }
 else { $failed = Invoke-Program git @('clone', '--depth', '1', '--filter=blob:none', '--sparse', 'https://github.com/falco81/FactoryAdmin.git', $Source) }
 if (-not $failed) { $failed = Invoke-Program git @('-C', $Source, 'sparse-checkout', 'set', 'mod') }
 if ($failed) { Stop-Build 'The source of the mod could not be downloaded.' }
+
+# The script itself may have a newer version, which then goes on.
+$newest = "$Source\mod\build.ps1"
+$text = { param($File) [IO.File]::ReadAllText($File).Replace("`r", '') }
+if (-not $env:FACTORYADMIN_BUILD -and (Test-Path $newest) -and (& $text $newest) -cne (& $text $PSCommandPath)) {
+    Say 'Continuing with a newer version of this script'
+    Copy-Item -Force $newest $PSCommandPath
+    $env:FACTORYADMIN_BUILD = '1'
+    try { & $PSCommandPath @PSBoundParameters } finally { $env:FACTORYADMIN_BUILD = '' }
+    exit $LASTEXITCODE
+}
+
+$SmlUrl = 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git'
+$have = ''
+if (Test-Path $Uproject) { $have = 'v' + (Get-Content -Raw "$Project\Mods\SML\SML.uplugin" | ConvertFrom-Json).SemVersion }
+$SmlTag = $Sml
+if (-not $SmlTag) {
+    $ErrorActionPreference = 'Continue'
+    $versions = @(& git ls-remote --tags --refs $SmlUrl 2>$null | ForEach-Object { if ($_ -match 'refs/tags/v(\d+\.\d+\.\d+)$') { [version]$Matches[1] } } | Sort-Object)
+    $ErrorActionPreference = 'Stop'
+    if ($versions.Count) { $SmlTag = "v$($versions[-1])" } else { $SmlTag = $have }
+}
+if (-not $SmlTag) { Stop-Build 'The newest version of the Satisfactory Mod Loader could not be found, check the connection.' }
+if (-not $have) {
+    Say "Downloading the modding project $SmlTag"
+    if (Invoke-Program git @('-c', 'advice.detachedHead=false', 'clone', '-c', 'core.longpaths=true', '--quiet', '--depth', '1', '--branch', $SmlTag, $SmlUrl, $Project)) { Stop-Build 'The modding project could not be downloaded.' }
+} elseif ($have -ne $SmlTag) {
+    Say "Changing the modding project from $have to $SmlTag"
+    # Wwise changes some files of the project when it is put in. They are set aside and brought back.
+    $git = @('-C', $Project, '-c', 'advice.detachedHead=false', '-c', 'user.name=build', '-c', 'user.email=build@localhost')
+    if (Invoke-Program git ($git + @('fetch', '--quiet', '--depth', '1', $SmlUrl, "+refs/tags/${SmlTag}:refs/tags/$SmlTag"))) { Stop-Build "Version $SmlTag could not be downloaded." }
+    $changed = @(& git -C $Project status --porcelain --untracked-files=no).Count
+    if ($changed -and (Invoke-Program git ($git + @('stash', 'push', '--quiet')))) { Stop-Build 'The changes in the modding project could not be set aside.' }
+    if (Invoke-Program git ($git + @('checkout', '--quiet', $SmlTag))) {
+        if ($changed) { Invoke-Program git ($git + @('stash', 'pop', '--quiet')) | Out-Null }
+        Stop-Build "The modding project could not be changed to $SmlTag."
+    }
+    if ($changed -and (Invoke-Program git ($git + @('stash', 'pop', '--quiet')))) {
+        Invoke-Program git ($git + @('reset', '--hard', '--quiet')) | Out-Null
+        Write-Host 'Local changes of the modding project do not fit the new version and were left out. They stay in "git stash".' -ForegroundColor Yellow
+    }
+}
+$engineBefore = $EngineName
+Read-Needs
+if ($EngineName -ne $engineBefore) { Test-Installed }
 
 # Only the source is replaced. What has been built stays, so that the next build is quick.
 $target = "$Project\Mods\$Mod"
@@ -101,7 +164,33 @@ New-Item -ItemType Directory -Force "$target\Content" | Out-Null
 foreach ($part in 'Source', 'Config') { if (Test-Path "$target\$part") { Remove-Item -Recurse -Force "$target\$part" } }
 Copy-Item -Recurse -Force "$Source\mod\$Mod\*" $target
 
-if (-not (Test-Path "$Project\Plugins\Wwise\Wwise.uplugin")) {
+# The mod is built against this version of the loader, so the server needs at least this one.
+$loader = Get-Content -Raw "$Project\Mods\SML\SML.uplugin" | ConvertFrom-Json
+$plugin = [IO.File]::ReadAllText("$target\$Mod.uplugin")
+$plugin = $plugin -replace '("SemVersion"\s*:\s*")\^[0-9.]+"', "`${1}^$($loader.SemVersion)`""
+$plugin = $plugin -replace '("GameVersion"\s*:\s*")[^"]*"', "`${1}$($loader.GameVersion)`""
+[IO.File]::WriteAllText("$target\$Mod.uplugin", $plugin)
+
+# Which Wwise the project has is remembered with a sum of its description, which changes with every other version.
+$wwisePlugin = "$Project\Plugins\Wwise\Wwise.uplugin"
+$wwiseNote = "$Folder\wwise.json"
+if (Test-Path $wwisePlugin) {
+    $sum = (Get-FileHash $wwisePlugin).Hash
+    $noted = $null
+    if (Test-Path $wwiseNote) { $noted = Get-Content -Raw $wwiseNote | ConvertFrom-Json }
+    elseif ($have) { $noted = [pscustomobject]@{version = $FirstWwise; sum = $sum } }
+    if ($noted -and $noted.version -ne $Wwise -and $noted.sum -eq $sum) {
+        if (-not (Test-Path $wwiseNote)) { $noted | ConvertTo-Json | Set-Content -Encoding ASCII $wwiseNote }
+        Write-Host ''
+        Write-Host "The new version of the project needs Wwise $Wwise instead of $($noted.version):" -ForegroundColor Yellow
+        Write-Host '  1. Audiokinetic Launcher, tab Wwise, change Latest to All, install that version with the same choices as before (README.md)'
+        Write-Host "  2. tab Unreal Engine, project $Uproject"
+        Write-Host "  3. change its Wwise integration, Latest to All, choose $Wwise"
+        Write-Host 'Then close the launcher and run this script again.'
+        exit 2
+    }
+    [pscustomobject]@{version = $Wwise; sum = $sum } | ConvertTo-Json | Set-Content -Encoding ASCII $wwiseNote
+} else {
     Write-Host ''
     Write-Host 'One step is left for you, Wwise has to be put into the project:' -ForegroundColor Yellow
     Write-Host '  1. Audiokinetic Launcher, sign in, tab Unreal Engine, Open other...'
@@ -114,7 +203,7 @@ if (-not (Test-Path "$Project\Plugins\Wwise\Wwise.uplugin")) {
 
 # ---- building ----
 $editorLog = "$Result\1-editor.log"
-Say 'Building the editor, the first time it may take hours'
+Say 'Building the editor, the first time it may take long'
 if (Invoke-Program "$engine\Engine\Build\BatchFiles\Build.bat" @('FactoryEditor', 'Win64', 'Development', "-project=$Uproject", '-waitmutex') $editorLog) { Stop-Build "The editor was not built. Send $editorLog" }
 
 $modLog = "$Result\2-mod.log"
@@ -126,11 +215,20 @@ $arguments = @("-ScriptsForProject=$Uproject", 'PackagePlugin', "-project=$Uproj
 if (Invoke-Program "$engine\Engine\Build\BatchFiles\RunUAT.bat" $arguments $modLog) { Stop-Build "The mod was not built. Send $modLog" }
 if (-not (Test-Path $zip)) { Stop-Build "The build ended without the file $zip. Send $modLog" }
 
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try { $names = $archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') } } finally { $archive.Dispose() }
 if ($names -notcontains "$Mod.uplugin" -or -not ($names | Where-Object { $_ -like 'Binaries/Linux/*.so' })) { Stop-Build "The package does not contain the mod for Linux. Send $modLog" }
 Copy-Item -Force $zip "$Result\$Mod.zip"
+
+# FactoryAdmin shows from this when and for what the package was built.
+$note = [ordered]@{ built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); sml = $loader.SemVersion; source = "$(& git -C $Source rev-parse --short HEAD)" } | ConvertTo-Json
+$archive = [IO.Compression.ZipFile]::Open("$Result\$Mod.zip", [IO.Compression.ZipArchiveMode]::Update)
+try {
+    $writer = New-Object IO.StreamWriter ($archive.CreateEntry('build.json').Open())
+    try { $writer.Write($note) } finally { $writer.Dispose() }
+} finally { $archive.Dispose() }
 Write-Host ''
 Write-Host "Done: $Result\$Mod.zip" -ForegroundColor Green
-Write-Host 'Upload it in FactoryAdmin on the page Mods as your own file.'
+Write-Host "Built for Satisfactory Mod Loader $($loader.SemVersion). Upload it in FactoryAdmin on the page Updates, section FactoryAdmin Live."

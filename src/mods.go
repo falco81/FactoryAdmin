@@ -50,6 +50,9 @@ type wantedMod struct {
 	Version   string `json:"version"` // a fixed version, empty for the newest
 	Off       bool   `json:"off"`
 	Own       bool   `json:"own"` // uploaded, not from the catalogue
+
+	file  string // a package that is just being uploaded
+	needs []need // of an uploaded one
 }
 
 type installedMod struct {
@@ -242,7 +245,7 @@ func (m *mods) writePending() error {
 	if m.srv.serviceActive() {
 		return nil
 	}
-	return errors.Join(m.usePrepared(), putRight(m.dir()), m.wakeLive())
+	return errors.Join(m.usePrepared(), putRight(m.dir()), m.wakeLive(), m.connectOwn())
 }
 
 func (m *mods) usePrepared() error {
@@ -568,6 +571,13 @@ func resolve(ctx context.Context, want []wantedMod, build int, get versionSource
 	}
 	open := []demand{}
 	for _, w := range want {
+		if w.Own && !w.Off {
+			for _, n := range w.needs {
+				if !n.Optional && !slices.ContainsFunc(want, func(x wantedMod) bool { return x.Own && !x.Off && x.Reference == n.Mod }) {
+					open = append(open, demand{n.Mod, n.Condition, w.Reference})
+				}
+			}
+		}
 		if !w.Off && !w.Own {
 			c := ""
 			if w.Version != "" {
@@ -625,8 +635,9 @@ func (m *mods) step(step, what string, done, whole int64) {
 	m.srv.hub.broadcast("mods", nil)
 }
 
-// start prepares a new set of mods in the background. With restart it is used at once.
-func (m *mods) start(want []wantedMod, restart bool, saved func()) error {
+// start prepares a new set of mods in the background. With restart it is used at once. prepared learns how the
+// preparation ended, before anything of the running game changes.
+func (m *mods) start(want []wantedMod, restart bool, prepared func(error)) error {
 	m.mu.Lock()
 	if m.job.Running {
 		m.mu.Unlock()
@@ -641,8 +652,8 @@ func (m *mods) start(want []wantedMod, restart bool, saved func()) error {
 		if err == nil {
 			err = m.srv.db.setJSONOption(modsOption, want)
 		}
-		if err == nil && saved != nil {
-			saved()
+		if prepared != nil {
+			prepared(err)
 		}
 		if err == nil {
 			if !m.srv.serviceActive() {
@@ -666,7 +677,7 @@ func (m *mods) start(want []wantedMod, restart bool, saved func()) error {
 
 func (m *mods) prepare(ctx context.Context, want []wantedMod) error {
 	m.step("resolve", "", 0, 0)
-	list, err := resolve(ctx, want, gameBuild(m.srv.cfg), modVersions)
+	list, err := resolve(ctx, m.withNeeds(want), gameBuild(m.srv.cfg), modVersions)
 	if err != nil {
 		return err
 	}
@@ -696,7 +707,7 @@ func (m *mods) prepare(ctx context.Context, want []wantedMod) error {
 	}
 	for _, w := range want { // uploaded ones are kept in the store
 		if w.Own && !w.Off {
-			if err := unpackMod(filepath.Join(m.store(), "own", w.Reference+".zip"), w.Reference, to); err != nil {
+			if err := unpackMod(m.packageOf(w), w.Reference, to); err != nil {
 				return updateFail("mod_damaged", fmt.Errorf("%s: %w", w.Reference, err))
 			}
 		}
@@ -868,7 +879,7 @@ func (m *mods) liveState() string {
 	return ""
 }
 
-var liveLines = regexp.MustCompile(`(?i)FicsitRemoteMonitoring|LogFRM|LogHttpServer|GameFeature|LogPluginManager: (Error|Warning)|LogSatisfactoryModLoader: (Error|Fatal)|BuildId|dlopen`)
+var liveLines = regexp.MustCompile(`(?i)FicsitRemoteMonitoring|FactoryAdminLive|LogFRM|LogHttpServer|GameFeature|LogPluginManager: (Error|Warning)|LogSatisfactoryModLoader: (Error|Fatal)|BuildId|dlopen`)
 
 // getLiveReason tells what is known about a mod with live data that does not answer.
 func (s *server) getLiveReason(w http.ResponseWriter, _ *http.Request, _ *Admin) {
@@ -902,7 +913,7 @@ func (s *server) getLiveReason(w http.ResponseWriter, _ *http.Request, _ *Admin)
 
 func (m *mods) checkMods(ctx context.Context) ([]modUpdate, error) {
 	want := m.wanted()
-	free := slices.Clone(want)
+	free := m.withNeeds(want)
 	list, err := resolve(ctx, free, gameBuild(m.srv.cfg), modVersions)
 	if err != nil {
 		return nil, err
@@ -1110,62 +1121,4 @@ func (s *server) getModList(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	w.Header().Set("Content-Disposition", `attachment; filename="mods.txt"`)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.WriteString(w, b.String())
-}
-
-func (s *server) uploadMod(w http.ResponseWriter, r *http.Request, a *Admin) {
-	dir := filepath.Join(s.mods.store(), "own")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		oops(w, err)
-		return
-	}
-	tmp := filepath.Join(dir, ".upload-"+newID())
-	defer os.Remove(tmp)
-	if err := writeFile(tmp, http.MaxBytesReader(w, r.Body, 1<<30)); err != nil {
-		oops(w, err)
-		return
-	}
-	z, err := zip.OpenReader(tmp)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "not_a_mod")
-		return
-	}
-	defer z.Close()
-	ref := ""
-	var plugin *uplugin
-	for _, f := range z.File {
-		n, found := strings.CutSuffix(f.Name, ".uplugin")
-		if !found || !modReference.MatchString(n) {
-			continue
-		}
-		if in, err := f.Open(); err == nil {
-			b, _ := io.ReadAll(io.LimitReader(in, 1<<20))
-			in.Close()
-			if p, err := readPlugin(b); err == nil {
-				ref, plugin = n, p
-			}
-		}
-	}
-	if ref == "" || !slices.ContainsFunc(z.File, func(f *zip.File) bool {
-		return strings.HasPrefix(f.Name, "Binaries/Linux/") || strings.HasPrefix(f.Name, "Content/Paks/LinuxServer/")
-	}) {
-		fail(w, http.StatusBadRequest, "not_a_mod")
-		return
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, ref+".zip")); err != nil {
-		oops(w, err)
-		return
-	}
-	want := slices.DeleteFunc(s.mods.wanted(), func(x wantedMod) bool { return x.Reference == ref })
-	want = append(want, wantedMod{Reference: ref, Name: cmp.Or(plugin.FriendlyName, ref), Own: true})
-	for _, d := range describe(ref, plugin).Needs { // libraries come from the catalogue
-		if !d.Optional && !slices.ContainsFunc(want, func(x wantedMod) bool { return x.Reference == d.Mod }) {
-			want = append(want, wantedMod{Reference: d.Mod, Name: d.Mod})
-		}
-	}
-	if err := s.mods.start(want, false, nil); err != nil {
-		oops(w, err)
-		return
-	}
-	s.log(a, "mod_upload", "%s", ref)
-	reply(w, ok)
 }

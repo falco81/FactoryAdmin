@@ -234,7 +234,7 @@ const EVENTS = {
     if (['overview', 'quick'].includes(S.view) || S.view === 'players' && other || was.script !== S.game.script || was.liveMod !== S.game.liveMod) refreshView();
   },
   world() { mapChanged(); if (['world', 'factory', 'overview'].includes(S.view)) loadView().catch(() => {}); },
-  mods() { if (S.view === 'mods') loadMods().then(() => { if (S.view === 'mods') refreshView(); }).catch(() => {}); },
+  mods() { if (S.view === 'updates') loadUpdate().then(() => { if (S.view === 'updates') refreshView(); }).catch(() => {}); if (S.view === 'mods') loadMods().then(() => { if (S.view === 'mods') refreshView(); }).catch(() => {}); },
   chat(m) {
     peopleChanged();
     S.chat.push(m);
@@ -364,14 +364,15 @@ function offlineNote() {
 }
 /** What needs the mod with live data says so in its place. */
 /** Everything that helps to find out why the mod does not answer. */
-async function liveReason() {
-  const r = await api('mods/live'), text = [`FactoryAdmin ${S.me.version}, Satisfactory ${S.game.version || '?'}`, `Ficsit Remote Monitoring: ${r.place || '?'}`, `${t('live_answer')}: ${r.answer || '–'}`, '', ...(r.lines.length ? r.lines : [t('live_no_lines')])].join('\n');
-  sheet((close) => [t('live_why_title'), h('div', {class: 'stack', style: {gap: '12px'}}, h('p', {class: 'soft'}, t('live_why_help')), h('pre', {class: 'log-tail', tabindex: '0'}, text)), [button(t('close'), close), button(t('copy'), act(() => copyText(text)), 'go')]]);
+async function liveReason(own) {
+  const r = await api('mods/live'), about = own ? [`FactoryAdmin Live: ${own.installed.version}, SML ${own.installed.sml}`, `${t('live_answer')}: ${own.detail || '–'}`] : [`Ficsit Remote Monitoring: ${r.place || '?'}`, `${t('live_answer')}: ${r.answer || '–'}`];
+  const text = [`FactoryAdmin ${S.me.version}, Satisfactory ${S.game.version || '?'}`, ...about, '', ...(r.lines.length ? r.lines : [t('live_no_lines')])].join('\n');
+  sheet((close) => [t(own ? 'own_why' : 'live_why_title'), h('div', {class: 'stack', style: {gap: '12px'}}, h('p', {class: 'soft'}, t('live_why_help')), h('pre', {class: 'log-tail', tabindex: '0'}, text)), [button(t('close'), close), button(t('copy'), act(() => copyText(text)), 'go')]]);
 }
 function scriptNote(text) {
   const g = S.game;
   if (!g.connected || !g.running || g.script) return null;
-  if (g.liveMod) return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t('live_mod_' + g.liveMod)), g.liveMod === 'silent' ? button(t('live_why'), act(liveReason), '', {'data-focus': 'mod-why'}) : null, button(t('restart'), act(() => service('restart')), 'go', {disabled: S.busy, 'data-focus': 'mod-again'}));
+  if (g.liveMod) return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t('live_mod_' + g.liveMod)), g.liveMod === 'silent' ? button(t('live_why'), act(() => liveReason()), '', {'data-focus': 'mod-why'}) : null, button(t('restart'), act(() => service('restart')), 'go', {disabled: S.busy, 'data-focus': 'mod-again'}));
   return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t(text || 'live_mod_help')), button(t('live_mod_on'), act(liveModOn), 'go', {'data-focus': 'mod-on'}));
 }
 async function liveModOn() {

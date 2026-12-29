@@ -129,12 +129,11 @@ function readable(text) {
 }
 
 /* ---- pages ---- */
-function modJob() {
-  const j = S.mods.job;
+function modJob(j = S.mods.job, plain = false) {
   if (!j) return null;
   if (j.running) {
     const at = Math.max(0, MOD_STEPS.indexOf(j.step));
-    return h('section', {class: 'sheet'}, h('div', {class: 'pad progress'}, h('div', {class: 'row', role: 'status'}, h('b', {class: 'grow'}, t('mod_changing')), h('span', {class: 'soft'}, [t('mod_step_' + MOD_STEPS[at]), j.what, j.whole ? `${size(j.done)} / ${size(j.whole)}` : ''].filter(Boolean).join(' · '))),
+    return h(plain ? 'div' : 'section', {class: plain ? '' : 'sheet'}, h('div', {class: 'pad progress'}, h('div', {class: 'row', role: 'status'}, h('b', {class: 'grow'}, t('mod_changing')), h('span', {class: 'soft'}, [t('mod_step_' + MOD_STEPS[at]), j.what, j.whole ? `${size(j.done)} / ${size(j.whole)}` : ''].filter(Boolean).join(' · '))),
       h('ol', {class: 'steps'}, MOD_STEPS.map((s, i) => h('li', {class: i < at ? 'done' : i === at ? 'now' : null, 'aria-current': i === at ? 'step' : null}, h('span', {class: 'dot', 'aria-hidden': 'true'}, i < at ? icon('check') : String(i + 1)), h('span', {}, t('mod_step_' + s))))), j.whole ? h('div', {class: 'busy-bar'}, h('i', {style: {width: j.done / j.whole * 100 + '%'}})) : null));
   }
   return j.error ? h('div', {class: 'note bad'}, h('b', {}, t('mod_failed') + ' '), errorText(j)) : null;

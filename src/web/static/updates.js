@@ -90,6 +90,30 @@ function product(kind) {
       r.notes ? h('div', {class: 'notes', lang: 'en', tabindex: '0'}, r.notes) : null)),
     game ? h('div', {class: 'pad soft hint', style: {borderTop: '1px solid var(--line)'}}, t('gup_about')) : null);
 }
+/** The own mod of FactoryAdmin. Its package is built by the administrator and only uploaded here. */
+let ownTimer = null;
+function ownPanel() {
+  const o = S.update.live, at = o.installed, busy = o.job.running || updateRunning('app') || updateRunning('game');
+  clearTimeout(ownTimer);
+  if (o.state === 'starting' && !o.job.running) ownTimer = setTimeout(() => { if (S.view === 'updates') loadUpdate().then(() => { if (S.view === 'updates') refreshView(); }).catch(() => {}); }, 5000);
+  const upload = () => pick('.zip', async (f) => {
+    const r = await ask({title: t('own_ask'), help: h('div', {class: 'stack', style: {gap: '10px'}}, h('span', {}, t('own_ask_help')), h('b', {}, f.name)), ok: t('own_go'), fields: h('label', {class: 'mod-pick'}, h('input', {type: 'checkbox', name: 'now', checked: true}), h('span', {}, h('b', {}, t('mod_now')), h('span', {class: 'soft hint block'}, t('mod_now_help'))))});
+    if (!r) return;
+    toast(t('working'));
+    await api('mods/file?only=FactoryAdminLive' + (r.now ? '&restart=1' : ''), undefined, {method: 'PUT', body: f});
+    await loadUpdate(); drawView();
+  });
+  const again = button(t('restart'), act(async () => { await service('restart'); await loadUpdate(); drawView(); }), 'go', {disabled: S.busy || busy, 'data-focus': 'own-restart'});
+  const build = (b) => [b.version, b.built ? t('own_built', when(b.built)) : '', b.sml ? 'SML ' + b.sml : ''].filter(Boolean).join(' · ');
+  const wait = o.next && at ? h('div', {class: 'note row'}, h('span', {class: 'grow'}, t('own_waits', build(o.next))), again) : null;
+  const now = o.state === 'ready' ? h('div', {class: 'row'}, h('span', {class: 'tag good'}, t('own_ready')), h('span', {class: 'soft'}, t('own_ready_help')))
+    : o.state === 'silent' ? h('div', {class: 'note bad row'}, h('span', {class: 'grow'}, t('own_silent')), button(t('live_why'), act(() => liveReason(o)), '', {'data-focus': 'own-why'}), again)
+    : o.state === 'restart' ? h('div', {class: 'note row'}, h('span', {class: 'grow'}, t('own_restart')), again) : h('div', {}, t('own_' + o.state));
+  return h('section', {class: 'sheet', id: 'own-mod'},
+    h('div', {class: 'title'}, h('h2', {class: 'grow'}, 'FactoryAdmin Live'), at ? [h('span', {class: 'soft'}, t('upd_installed')), h('b', {}, build(at))] : null, button(t('own_upload'), upload, at ? '' : 'go', {disabled: busy, 'data-focus': 'own-upload'})),
+    o.job.running || o.job.error ? modJob(o.job, true) : null,
+    o.job.running ? null : h('div', {class: 'pad stack', style: {gap: '10px'}}, wait || now, h('div', {class: 'soft hint'}, t('own_help'), ' ', h('a', {href: 'https://github.com/falco81/FactoryAdmin/blob/main/mod/README.md', target: '_blank', rel: 'noopener noreferrer'}, t('own_guide')))));
+}
 /** When to look for new versions. Every change is saved at once. */
 function planRow(kind) {
   const plan = {...productOf(kind).plan}, label = kind === 'game' ? t(PRODUCT.game) : kind === 'mods' ? t('mods') : kind === 'catalogue' ? t('inf_plan') : PRODUCT.app;
@@ -110,7 +134,7 @@ PAGES.updates = () => {
     h('div', {class: 'soft'}, t('upd_url_help')),
     h('div', {class: 'row'}, h('button', {class: 'btn go', disabled: busy}, t('save')), u.url === u.default ? null : button(t('upd_default'), act(() => saveUpdateUrl(u.default)), '', {disabled: busy})));
   return [header(t('updates')),
-    h('div', {class: 'stack'}, product('app'), S.update.game.missing || updateRunning('game') && firstTime('game', S.update.game.job) ? missingGame() : product('game'), infoPanel(),
+    h('div', {class: 'stack'}, product('app'), S.update.game.missing || updateRunning('game') && firstTime('game', S.update.game.job) ? missingGame() : product('game'), S.update.game.missing ? null : ownPanel(), infoPanel(),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('plan_title'))), h('div', {class: 'pad stack', style: {gap: '12px'}}, h('div', {class: 'soft'}, t('plan_help')), planRow('app'), planRow('game'), planRow('mods'), h('div', {class: 'soft hint'}, t('plan_zone', u.now, u.zone)))),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('upd_source'))), form))];
 };
