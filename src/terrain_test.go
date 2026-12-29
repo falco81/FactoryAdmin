@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -74,10 +75,27 @@ func TestLand(t *testing.T) {
 		t.Fatalf("restored queue %v", l.queue)
 	}
 	l.tiles[at+1] = tileNew
-	l.start(map[int]bool{at: true}, true)
+	l.start(map[int]bool{at: true}, true, false)
 	if want := len(around(at, 2)) - 1; len(l.queue) != want || l.total != want {
 		t.Fatalf("queue %d", len(l.queue))
 	}
+	all := map[int]bool{}
+	for i := range l.tiles {
+		all[i], l.tiles[i] = true, tileDone
+	}
+	if l.start(all, false, false); len(l.queue) != 0 {
+		t.Fatal("complete pieces are measured without being asked for")
+	}
+	if l.start(all, false, true); len(l.queue) != len(l.tiles) {
+		t.Fatal("the whole map cannot be measured again")
+	}
+	sea := &land{}
+	sea.empty()
+	none := slices.Repeat([]int16{landNone}, landTile*landTile)
+	if !sea.merge(at, none, h, true, false) || sea.water[place(40)] != 40 || sea.height[place(40)] != landNone || sea.tiles[at] != tileDone {
+		t.Fatal("water without a bottom is lost")
+	}
+	clear(l.tiles)
 	c := []Client{{Placed: true, X: landX*100 + 1, Y: landY*100 + 1}}
 	first := l.next(c)
 	if first != 0 {

@@ -14,6 +14,7 @@ vec3 heaven(vec3 d) {
   vec3 c = mix(vec3(0.76, 0.83, 0.85), vec3(0.26, 0.47, 0.72), pow(up, 0.55));
   return c + vec3(1.0, 0.78, 0.5) * (0.28 * pow(s, 10.0) + 0.5 * pow(s, 300.0));
 }
+vec3 depth(vec3 v) { return mix(heaven(v), vec3(0.2, 0.28, 0.34), smoothstep(0.0, 0.5, -v.z)); } // where the world has no ground
 float lit(vec3 w, vec3 n) {
   if (!shaded) return 1.0;
   vec4 p = sunView * vec4(w + n * 0.35, 1); vec3 q = p.xyz * 0.5 + 0.5; float e = max(abs(p.x), abs(p.y)); if (e > 1.0 || q.z > 1.0) return 1.0;
@@ -74,7 +75,7 @@ void main() { vec2 q = p * 2.0 - 1.0; d = front + right * q.x * wide.x + up * q.
 const SKY_F = `#version 300 es
 precision highp float; in vec3 d; out vec4 frag;
 ${LIGHT}
-void main() { vec3 v = normalize(d); vec3 c = heaven(v);
+void main() { vec3 v = normalize(d); vec3 c = depth(v);
   if (v.z > 0.02) { vec2 q = v.xy / (v.z + 0.12) * 1.6; float k = noise(q) * 0.5 + noise(q * 2.3 + 7.0) * 0.3 + noise(q * 5.1) * 0.2; c = mix(c, vec3(0.97, 0.97, 0.95), smoothstep(0.52, 0.85, k) * 0.55 * smoothstep(0.02, 0.25, v.z)); }
   c = mix(c, vec3(1.0, 0.96, 0.86), smoothstep(0.9996, 0.9998, dot(v, SUN))); frag = vec4(c, 1); }`;
 const GROUND_V = `#version 300 es
@@ -86,8 +87,8 @@ ${LIGHT}
 float grid(vec2 g, float step) { vec2 a = abs(fract(g / step - 0.5) - 0.5) * step, d = fwidth(g); vec2 l = 1.0 - smoothstep(d * 0.5, d * 1.6, a); return max(l.x, l.y) * clamp(1.0 - max(d.x, d.y) * 4.0 / step, 0.0, 1.0); }
 void main() {
   vec2 g = w.xy + eye.xy; float l = max(grid(g, 8.0) * 0.35, max(grid(g, 100.0) * 0.7, grid(g, 1000.0)));
-  if (known) { ivec2 i = ivec2(floor((g - field.xy) / field.z)); int s = int(field.w); if (i.x >= 0 && i.y >= 0 && i.x < s - 1 && i.y < s - 1) { // hidden only where the land is lower, or holes would show the sky
-    ivec4 h = ivec4(texelFetch(land, i, 0).r, texelFetch(land, i + 1, 0).r, texelFetch(land, i + ivec2(1, 0), 0).r, texelFetch(land, i + ivec2(0, 1), 0).r); int low = min(min(h.x, h.y), min(h.z, h.w)); if (low > -32768 && float(low) * 0.1 < w.z + eye.z + 0.5) discard; } }
+  if (known) { int s = int(field.w); ivec2 i = clamp(ivec2(floor((g - field.xy) / field.z)), ivec2(0), ivec2(s - 2)); { // it stands only for what is not measured
+    ivec4 h = ivec4(texelFetch(land, i, 0).r, texelFetch(land, i + 1, 0).r, texelFetch(land, i + ivec2(1, 0), 0).r, texelFetch(land, i + ivec2(0, 1), 0).r); if (min(min(h.x, h.y), min(h.z, h.w)) > -32768) discard; } }
   bool inside = there && all(lessThan(abs(uv - 0.5), vec2(0.5))); vec3 pic = texture(picture, uv).rgb * 0.85; vec3 c = inside ? pic : mix(vec3(0.33, 0.36, 0.25), vec3(0.42, 0.4, 0.29), noise(g * 0.013) * 0.6 + noise(g * 0.11) * 0.4) * (0.92 + 0.12 * noise(g * 0.9));
   if (lines) c = mix(c, vec3(0.75, 0.78, 0.7), l * 0.3);
   frag = vec4(haze(shine(c, vec3(0, 0, 1), w, 0.0), w), 1);
@@ -97,20 +98,20 @@ const LAND_V = `#version 300 es
 precision highp float; precision highp int; precision highp isampler2D;
 layout(location=0) in vec2 p; layout(location=1) in vec3 at;
 uniform mat4 view; uniform vec3 eye; uniform isampler2D land, water; uniform vec4 field; uniform bool wet; uniform int cells;
-out vec3 w, n; out float none, deep;
-int high(ivec2 i) { return texelFetch(land, clamp(i, ivec2(0), ivec2(int(field.w) - 1)), 0).r; }
+out vec3 w, n; out float none, deep, rim;
+int high(ivec2 i) { int h = texelFetch(land, clamp(i, ivec2(0), ivec2(int(field.w) - 1)), 0).r; return h == -32767 ? -32768 : h; } // -32767: measured, there is nothing
 void main() {
   int step = int(at.z); vec2 q = clamp(p, 0.0, float(cells)); ivec2 i = ivec2(at.xy) + ivec2(q) * (int(PIECE) / cells); i = min(i, ivec2(int(field.w) - 1));
   int a = high(i), b = texelFetch(water, i, 0).r; none = a == -32768 || wet && b == -32768 ? 1.0 : 0.0; deep = wet ? float(b - a) * 0.1 : 0.0;
   float z = float(wet ? b : a) * 0.1; if (wet && b != -32768 && a == -32768) { none = 0.0; deep = 50.0; }
   if (none > 0.5) z = field.z == 0.0 ? 0.0 : eye.z - 500.0;
-  int k = max(1, step); int x0 = high(i - ivec2(k, 0)), x1 = high(i + ivec2(k, 0)), y0 = high(i - ivec2(0, k)), y1 = high(i + ivec2(0, k)); if (x0 == -32768) x0 = a; if (x1 == -32768) x1 = a; if (y0 == -32768) y0 = a; if (y1 == -32768) y1 = a;
+  int k = max(1, step); int x0 = high(i - ivec2(k, 0)), x1 = high(i + ivec2(k, 0)), y0 = high(i - ivec2(0, k)), y1 = high(i + ivec2(0, k)); rim = !wet && min(min(x0, x1), min(y0, y1)) == -32768 ? 1.0 : 0.0; if (x0 == -32768) x0 = a; if (x1 == -32768) x1 = a; if (y0 == -32768) y0 = a; if (y1 == -32768) y1 = a;
   n = wet ? vec3(0, 0, 1) : normalize(vec3(float(x0 - x1) * 0.1, float(y0 - y1) * 0.1, float(2 * k) * field.z));
   if (!wet && q != p) z -= 4.0 + float(step) * 3.0;
   w = vec3(field.xy + vec2(i) * field.z, z) - eye; gl_Position = view * vec4(w, 1);
 }`;
 const LAND_F = `#version 300 es
-precision highp float; in vec3 w, n; in float none, deep; uniform bool wet, there, plain; uniform sampler2D picture; uniform vec4 box; out vec4 frag;
+precision highp float; in vec3 w, n; in float none, deep, rim; uniform bool wet, there, plain; uniform sampler2D picture; uniform vec4 box; out vec4 frag;
 ${LIGHT}
 void main() {
   if (none > 0.001) discard;
@@ -127,7 +128,7 @@ void main() {
   vec3 grass = mix(vec3(0.29, 0.35, 0.18), vec3(0.45, 0.43, 0.25), smoothstep(0.25, 0.8, a * 0.65 + b * 0.35)), sand = mix(vec3(0.66, 0.55, 0.38), vec3(0.58, 0.47, 0.33), b), rock = mix(vec3(0.42, 0.38, 0.34), vec3(0.55, 0.49, 0.42), noise(vec2(z * 0.35, (g.x + g.y) * 0.05)));
   vec3 c = mix(grass, sand, smoothstep(0.62, 0.8, noise(g * 0.0035 + 3.0) * 0.8 + a * 0.2)); c = mix(rock, c, smoothstep(0.62, 0.82, m.z + (b - 0.5) * 0.12)); c *= 0.86 + 0.22 * d + 0.08 * b;
   if (there) c = mix(c, texture(picture, (g - box.xy) / (box.zw - box.xy)).rgb * 0.95, 0.85);
-  frag = vec4(haze(shine(c, m, w, 0.0), w), 1);
+  frag = vec4(mix(haze(shine(c, m, w, 0.0), w), depth(normalize(w)), rim * 0.8), 1);
 }`;
 
 const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);

@@ -90,7 +90,7 @@ func (l *land) read(in io.Reader) error {
 	return nil
 }
 
-// bytes is what the file and the browser get: heights, then water, as int16. The file has more around it.
+// bytes is what the file and the browser get: heights, then water, as int16, then the states of pieces. The file has a mark before it.
 func (l *land) bytes(file bool) []byte {
 	var b bytes.Buffer
 	z, _ := gzip.NewWriterLevel(&b, gzip.BestSpeed)
@@ -99,9 +99,7 @@ func (l *land) bytes(file bool) []byte {
 	}
 	binary.Write(z, binary.LittleEndian, l.height)
 	binary.Write(z, binary.LittleEndian, l.water)
-	if file {
-		z.Write(l.tiles)
-	}
+	z.Write(l.tiles)
 	z.Close()
 	return b.Bytes()
 }
@@ -111,15 +109,13 @@ func (l *land) merge(tile int, height, water []int16, whole, doubt bool) (change
 	missing := false
 	for i := range height {
 		at := (tile/landTiles*landTile+i/landTile)*landSide + tile%landTiles*landTile + i%landTile
+		if water[i] != landNone && l.water[at] != water[i] { // also where there is no bottom, as at the edges of the world
+			l.water[at], changed = water[i], true
+		}
 		if height[i] == landNone {
 			missing = missing || l.height[at] == landNone
-			continue
-		}
-		if l.height[at] != height[i] || water[i] != landNone && l.water[at] != water[i] {
+		} else if l.height[at] != height[i] {
 			l.height[at], changed = height[i], true
-			if water[i] != landNone {
-				l.water[at] = water[i]
-			}
 		}
 	}
 	state := byte(tileDone)
@@ -280,7 +276,10 @@ func (l *land) join(o *land) {
 			at := (tile/landTiles*landTile+i)*landSide + tile%landTiles*landTile
 			for n := at; n < at+landTile; n++ {
 				if o.height[n] != landNone {
-					l.height[n], l.water[n] = o.height[n], o.water[n]
+					l.height[n] = o.height[n]
+				}
+				if o.water[n] != landNone {
+					l.water[n] = o.water[n]
 				}
 			}
 		}
@@ -434,8 +433,8 @@ func (l *land) release(ctx context.Context) {
 	l.save()
 }
 
-// start makes the queue. Pieces that are complete are left out.
-func (l *land) start(want map[int]bool, wider bool) {
+// start makes the queue. Pieces that are complete are left out, unless again is set and there are no others.
+func (l *land) start(want map[int]bool, wider, again bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	all := map[int]bool{}
@@ -454,6 +453,11 @@ func (l *land) start(want map[int]bool, wider bool) {
 			l.queue = append(l.queue, t)
 		}
 	}
+	if again && len(l.queue) == 0 { // everything is there, so it is wanted anew
+		for t := range all {
+			l.queue = append(l.queue, t)
+		}
+	}
 	walkOrder(l.queue)
 	l.total = len(l.queue)
 }
@@ -462,13 +466,16 @@ func (s *server) getTerrainState(w http.ResponseWriter, _ *http.Request, _ *Admi
 	l := &s.land
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	known := 0
+	known, part := 0, 0
 	for _, t := range l.tiles {
 		if t != tileNew {
 			known++
 		}
+		if t == tilePart {
+			part++
+		}
 	}
-	reply(w, map[string]any{"stamp": l.stamp, "known": known, "of": landTiles * landTiles, "old": l.old, "slow": l.slow, "left": len(l.queue), "total": l.total})
+	reply(w, map[string]any{"stamp": l.stamp, "known": known, "part": part, "of": landTiles * landTiles, "old": l.old, "slow": l.slow, "left": len(l.queue), "total": l.total})
 }
 
 func (s *server) getTerrain(w http.ResponseWriter, r *http.Request, _ *Admin) {
@@ -518,7 +525,7 @@ func (s *server) postTerrain(w http.ResponseWriter, r *http.Request, a *Admin) {
 				}
 			}
 		}
-		l.start(want, in.What != "all")
+		l.start(want, in.What != "all", in.What == "all")
 		l.keepQueue()
 		s.log(a, "land_scan", "%s", in.What)
 	case "stop":

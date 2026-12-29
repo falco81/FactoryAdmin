@@ -1,5 +1,12 @@
 # Changes
 
+## 1.5.5 (2026-12-29)
+
+* Water without a bottom, as at the edges of the world, was measured but not kept. The map drew the flat ground with the grid instead. Use
+  **Measure the whole map** once more after the update
+* The flat ground is drawn only where nothing was measured yet. Where the world has neither land nor water, the map shows an empty depth
+* **Measure the whole map** measures everything anew when nothing is missing, and the panel tells how many pieces were not loaded completely
+
 ## 1.5.4 (2026-12-29)
 
 * The landscape is measured many times faster with FactoryAdmin Live 0.2.3. It loads squares of 4 × 4 pieces at once instead of every piece

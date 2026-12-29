@@ -1,6 +1,6 @@
 'use strict';
 /* The land under the factory, as the own mod has measured it in the running game. One height is known for every four metres. */
-const LAND = {side: 1920, step: 4, piece: 32, x: -3328, y: -3840, none: -32768};
+const LAND = {side: 1920, step: 4, piece: 32, x: -3328, y: -3840, none: -32768, void: -32767};
 const landState = {stamp: 0, info: null, loading: false, at: 0};
 const landShown = () => !!G3.land && !M.off.has('land');
 
@@ -8,7 +8,7 @@ const landShown = () => !!G3.land && !M.off.has('land');
 function landHeight(x, y) {
   const l = G3.land; if (!l) return null;
   const u = (x - LAND.x) / LAND.step, v = (y - LAND.y) / LAND.step, i = Math.floor(u), j = Math.floor(v); if (i < 0 || j < 0 || i >= LAND.side - 1 || j >= LAND.side - 1) return null;
-  const k = j * LAND.side + i, a = l.height[k], b = l.height[k + 1], c = l.height[k + LAND.side], d = l.height[k + LAND.side + 1]; if (Math.min(a, b, c, d) === LAND.none) return null;
+  const k = j * LAND.side + i, a = l.height[k], b = l.height[k + 1], c = l.height[k + LAND.side], d = l.height[k + LAND.side + 1]; if (Math.min(a, b, c, d) <= LAND.void) return null;
   const f = u - i, g = v - j; return ((a * (1 - f) + b * f) * (1 - g) + (c * (1 - f) + d * f) * g) / 10;
 }
 async function loadLand() {
@@ -18,10 +18,12 @@ async function loadLand() {
     // while it is being measured, the whole block is fetched only now and then
     if (!s.known || s.stamp === landState.stamp || s.left && landState.got && Date.now() - landState.got < 15000) return;
     const r = await fetch('api/terrain?stamp=' + landState.stamp, {credentials: 'same-origin'}); if (!r.ok || r.status === 204) return;
-    const b = await r.arrayBuffer(), n = LAND.side * LAND.side; if (b.byteLength !== n * 4) return;
-    const l = {height: new Int16Array(b, 0, n), water: new Int16Array(b, n * 2, n), pieces: []}, m = LAND.side / LAND.piece;
+    const b = await r.arrayBuffer(), n = LAND.side * LAND.side; if (b.byteLength <= n * 4) return;
+    const l = {height: new Int16Array(b, 0, n), water: new Int16Array(b, n * 2, n), pieces: []}, m = LAND.side / LAND.piece, done = new Uint8Array(b, n * 4);
+    // where a finished piece has neither land nor water, the world has a hole
+    for (let k = 0; k < n; k++) if (l.height[k] === LAND.none && done[Math.floor(Math.floor(k / LAND.side) / LAND.piece) * m + Math.floor(k % LAND.side / LAND.piece)] === 2) l.height[k] = LAND.void;
     for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
-      let low = 1e9, high = -1e9; for (let j = 0; j <= LAND.piece; j += 2) for (let i = 0; i <= LAND.piece; i += 2) { const k = Math.min(LAND.side - 1, y * LAND.piece + j) * LAND.side + Math.min(LAND.side - 1, x * LAND.piece + i); for (const z of [l.height[k], l.water[k]]) if (z !== LAND.none) { low = Math.min(low, z); high = Math.max(high, z); } }
+      let low = 1e9, high = -1e9; for (let j = 0; j <= LAND.piece; j += 2) for (let i = 0; i <= LAND.piece; i += 2) { const k = Math.min(LAND.side - 1, y * LAND.piece + j) * LAND.side + Math.min(LAND.side - 1, x * LAND.piece + i); for (const z of [l.height[k], l.water[k]]) if (z > LAND.void) { low = Math.min(low, z); high = Math.max(high, z); } }
       if (high > -1e9) l.pieces.push([x * LAND.piece, y * LAND.piece, low / 10, high / 10]);
     }
     landState.stamp = Number(r.headers.get('X-Stamp')); landState.got = Date.now(); G3.land = l; G3.landNew = true; M.relief = null; repaintMap();
@@ -70,7 +72,8 @@ function relief() {
   const n = LAND.side, {height, water} = G3.land, c = document.createElement('canvas'); c.width = c.height = n; const ctx = c.getContext('2d'), img = ctx.createImageData(n, n), o = img.data;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const k = y * n + x, z = height[k], w = water[k]; if (z === LAND.none && w === LAND.none) continue;
-    const l = x && height[k - 1] !== LAND.none ? height[k - 1] : z, u = y && height[k - n] !== LAND.none ? height[k - n] : z, s = Math.max(0.45, Math.min(1.4, 0.95 + ((z - l) + (z - u)) * 0.006)), high = Math.max(0, Math.min(1, (z + 200) / 3500)), wet = w !== LAND.none && w > z;
+    if (z === LAND.void && w === LAND.none) { o[k * 4] = 24; o[k * 4 + 1] = 31; o[k * 4 + 2] = 39; o[k * 4 + 3] = 255; continue; }
+    const l = x && height[k - 1] > LAND.void ? height[k - 1] : z, u = y && height[k - n] > LAND.void ? height[k - n] : z, s = Math.max(0.45, Math.min(1.4, 0.95 + ((z - l) + (z - u)) * 0.006)), high = Math.max(0, Math.min(1, (z + 200) / 3500)), wet = w !== LAND.none && w > z;
     const deep = Math.min(1, (w - z) / 300), rgb = wet ? [52 - 26 * deep, 104 - 42 * deep, 122 - 34 * deep] : [66 + 62 * high, 76 + 42 * high, 54 + 48 * high].map((v) => v * s); o[k * 4] = rgb[0]; o[k * 4 + 1] = rgb[1]; o[k * 4 + 2] = rgb[2]; o[k * 4 + 3] = 255;
   }
   ctx.putImageData(img, 0, 0); return M.relief = c;
@@ -86,7 +89,7 @@ function landBox() {
   });
   const busy = s.left > 0, may = S.game.editor && !s.old;
   return h('div', {id: 'land-box', class: 'pad stack', style: {gap: '8px', borderTop: '1px solid var(--line)'}}, h('b', {}, t('kind_land')),
-    h('p', {class: 'soft hint'}, s.old ? t('land_old') : !S.game.editor ? t('land_no_mod') : busy ? t('land_busy', num(s.total - s.left), num(s.total)) : t('land_known', percent(s.known / s.of * 100)) + ' ' + t('land_help')),
+    h('p', {class: 'soft hint'}, s.old ? t('land_old') : !S.game.editor ? t('land_no_mod') : busy ? t('land_busy', num(s.total - s.left), num(s.total)) : t('land_known', percent(s.known / s.of * 100)) + (s.part ? ' ' + t('land_part', num(s.part)) : '') + ' ' + t('land_help')),
     busy && s.slow ? h('p', {class: 'soft hint'}, t('land_slow')) : null,
     busy ? h('div', {class: 'bar-track', role: 'progressbar', 'aria-valuenow': Math.round((1 - s.left / s.total) * 100), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': t('kind_land')}, h('i', {style: {width: (1 - s.left / s.total) * 100 + '%'}})) : null,
     may ? h('div', {class: 'row'}, busy ? button(t('land_stop'), act(async () => { await api('terrain', {action: 'stop'}); await loadLand(); }), 'small bad') : [button(t('land_near'), ask1('factory'), 'small'), button(t('land_all'), ask1('all'), 'small')]) : null);
