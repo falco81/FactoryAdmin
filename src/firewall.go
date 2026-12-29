@@ -121,6 +121,39 @@ func (b *blocks) add(ctx context.Context, x block, length time.Duration) error {
 	return b.apply(ctx)
 }
 
+// change gives another reason, rule or length to a ban. The other addresses of the same player follow.
+func (b *blocks) change(ctx context.Context, id int64, reason, rule string, days int) (name string, err error) {
+	list := b.list(false)
+	i := slices.IndexFunc(list, func(x block) bool { return x.ID == id })
+	if i < 0 {
+		return "", codeError("no_ban")
+	}
+	key := list[i].Key
+	for _, x := range list {
+		if x.ID != id && (key == "" || x.Key != key) {
+			continue
+		}
+		if _, err := b.srv.db.db.Exec(`UPDATE blocks SET reason=?,rule=? WHERE id=?`, reason, rule, x.ID); err != nil {
+			return "", err
+		}
+		if days < 0 {
+			continue // the length stays
+		}
+		var until any
+		if days > 0 {
+			until = time.Now().UTC().Add(time.Duration(days) * 24 * time.Hour)
+		}
+		if _, err := b.srv.db.db.Exec(`UPDATE blocks SET until=? WHERE id=?`, until, x.ID); err != nil {
+			return "", err
+		}
+	}
+	name = strings.TrimSpace(list[i].Name + " " + list[i].IP)
+	if days < 0 {
+		return name, nil
+	}
+	return name, b.apply(ctx)
+}
+
 func (b *blocks) remove(which func(*block) bool) error {
 	n := 0
 	for _, x := range b.list(true) {

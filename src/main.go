@@ -182,7 +182,7 @@ func newServer(cfg *Config, db *store) *server {
 	s.backups = backups{srv: s, dir: backupState}
 	s.mods.srv, s.catalogue.srv, s.factory.srv, s.blocks.srv = s, s, s, s
 	s.messages = messages{srv: s, turn: map[string]int{}, sent: map[string]time.Time{}}
-	s.rules = rules{srv: s, warned: map[string]*warning{}, spoke: map[string][]time.Time{}, strikes: map[string][]time.Time{}, still: map[uint32]*idle{}}
+	s.rules = rules{srv: s, spoke: map[string][]time.Time{}, still: map[uint32]*idle{}}
 	s.history = history{srv: s, here: map[uint32]*visit{}}
 	s.game = newGame(cfg, hub)
 	return s

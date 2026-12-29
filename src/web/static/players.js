@@ -11,7 +11,10 @@ const clientOf = (key) => (key && key !== NO_KEY ? S.clients.filter((c) => c.key
 const personOf = (key) => S.people && S.people.players.find((p) => p.key === key);
 const personName = (p) => (p.key === NO_KEY ? t('pl_unknown') : p.name || t('pl_unnamed'));
 const roleTag = (role) => (role ? h('span', {class: 'tag role ' + role}, icon(role === 'admin' ? 'admins' : role === 'moderator' ? 'chat' : 'check'), t('role_' + role)) : null);
-const warnTag = (p) => { const l = p.warnings, w = [...l].sort((a, b) => b.count / Math.max(1, b.allowed) - a.count / Math.max(1, a.allowed))[0]; return w ? h('span', {class: 'tag bad', title: l.map((x) => `${t('grn_' + x.rule)}: ${x.count} / ${x.allowed}`).join(', ')}, `! ${w.count} / ${w.allowed}`) : null; };
+const warningsOf = (p) => p.warnings.filter((w) => !w.until || new Date(w.until) > new Date());
+const warnTag = (p) => { const l = warningsOf(p), w = [...l].sort((a, b) => b.count / b.of - a.count / a.of)[0]; return w ? h('span', {class: 'tag bad', title: l.map((x) => `${t('grn_' + x.rule)}: ${x.count} / ${x.of}`).join(', ')}, `! ${w.count} / ${w.of}`) : null; };
+/** The rule somebody broke and what an administrator wrote about it. Bans made by a rule have its name as the reason. */
+const banWhy = (b) => [b.rule && t('grn_' + b.rule), b.reason !== b.rule && b.reason].filter(Boolean).join(' · ');
 const banOf = (p) => (p.key === NO_KEY ? null : S.people.blocks.find((b) => b.key === p.key));
 const banUntil = (b) => (b.until ? t('pl_banned_until', when(b.until)) : t('pl_banned_ever'));
 const unbanKey = (key) => act(async () => { await postPeople({action: 'unban', key}, 'unbanned'); });
@@ -66,7 +69,7 @@ async function postPeople(body, done) { await api('players', body); toast(t(done
 
 function filteredPeople() {
   const q = S.peopleFind.trim().toLowerCase();
-  return S.people.players.filter((p) => (S.peopleWho === 'online' ? clientOf(p.key).length : S.peopleWho === 'role' ? p.role : S.peopleWho === 'note' ? p.note : S.peopleWho === 'warned' ? p.warnings.length : true)
+  return S.people.players.filter((p) => (S.peopleWho === 'online' ? clientOf(p.key).length : S.peopleWho === 'role' ? p.role : S.peopleWho === 'note' ? p.note : S.peopleWho === 'warned' ? warningsOf(p).length : true)
     && (!q || p.names.some((n) => n.toLowerCase().includes(q)) || p.ips.some((i) => i.toLowerCase().includes(q)) || p.account.toLowerCase().includes(q) || p.note.toLowerCase().includes(q)))
     .sort((a, b) => (clientOf(b.key).length ? 1 : 0) - (clientOf(a.key).length ? 1 : 0) || new Date(b.last) - new Date(a.last));
 }
@@ -85,9 +88,17 @@ async function editNote(p) {
   if (r) await postPeople({action: 'note', key: p.key, note: r.note}, 'pl_saved');
 }
 async function banAddress(ip, name, key) {
-  const r = await ask({title: t('ban_title', name ? `${name} (${ip})` : ip), help: t('ban_help', ip), ok: t('ban'), bad: true, fields: [reasonField(), daysField()]});
+  const r = await ask({title: t('ban_title', name ? `${name} (${ip})` : ip), help: t('ban_help', ip), ok: t('ban'), bad: true, fields: [ruleField(), reasonField(), daysField()]});
   if (!r) return;
-  await api('action', {action: 'ban_address', value: ip, key: key || '', text: r.text, days: +r.days}); toast(t('banned')); await loadPlayers(); drawView();
+  await api('action', {action: 'ban_address', value: ip, key: key || '', rule: r.rule, text: r.text, days: +r.days}); toast(t('banned')); await loadPlayers(); drawView();
+}
+async function changeBan(b) {
+  const now = b.until ? t('pl_banned_until', when(b.until)) : t('pl_banned_ever'), length = daysField(), select = length.querySelector('select');
+  select.prepend(h('option', {value: '-1'}, t('ban_keep', now))); select.value = '-1';
+  const reason = reasonField(); reason.querySelector('input').value = b.reason === b.rule ? '' : b.reason;
+  const r = await ask({title: t('ban_edit', b.name || b.ip), help: t('ban_edit_help'), ok: t('save'), first: 'select', fields: [ruleField(b.rule), reason, length]});
+  if (!r) return;
+  await api('action', {action: 'ban_change', value: String(b.id), rule: r.rule, text: r.text, days: +r.days}); toast(t('saved')); await loadPlayers(); drawView();
 }
 async function deletePerson(p) {
   const r = await ask({title: t('pl_delete_title', personName(p)), help: t('pl_delete_help') + (p.role ? ' ' + t('pl_delete_role') : ''), ok: t('pl_delete'), bad: true});
@@ -118,7 +129,7 @@ const profileOf = (p) => { const m = /^Steam:(7656\d{13})$/.exec(p.account || ''
 function peopleList() {
   const all = S.people.players, list = filteredPeople(), limit = S.shown.people || PEOPLE_AT_ONCE;
   const find = h('input', {type: 'search', id: 'people-find', placeholder: t('pl_find'), 'aria-label': t('pl_find'), value: S.peopleFind, autocomplete: 'off', oninput: (e) => { S.peopleFind = e.target.value; const p = e.target.selectionStart; drawView(); $('people-find').focus(); $('people-find').setSelectionRange(p, p); }});
-  const count = {all: all.length, online: all.filter((p) => clientOf(p.key).length).length, role: all.filter((p) => p.role).length, note: all.filter((p) => p.note).length, warned: all.filter((p) => p.warnings.length).length};
+  const count = {all: all.length, online: all.filter((p) => clientOf(p.key).length).length, role: all.filter((p) => p.role).length, note: all.filter((p) => p.note).length, warned: all.filter((p) => warningsOf(p).length).length};
   const row = (p) => {
     const c = clientOf(p.key)[0];
     return h('li', {}, h('button', {type: 'button', class: 'person', 'aria-pressed': String(p.key === S.person), 'data-focus': 'person-' + p.key, onclick: act(() => pickPerson(p.key)), oncontextmenu: contextMenu(() => personItems(p))}, face(p),
@@ -193,8 +204,8 @@ function personCard() {
     h('div', {class: 'row'}, tools)),
   h('div', {class: 'person-facts'}, fact('pl_first', p.visits ? when(p.first) : '–'), fact('pl_visits', num(p.visits)), fact('pl_time', p.visits ? duration(p.seconds) : '–'), fact('pl_lines', num(p.lines))),
   !known ? h('div', {class: 'pad soft'}, t('pl_unknown_help')) : h('dl', {class: 'person-id'}, h('dt', {}, t('account')), h('dd', {class: 'row'}, p.account ? [h('code', {}, p.account), copyButton(() => p.account, 'acc', 'copy_account'), profileOf(p) ? h('a', {href: profileOf(p), target: '_blank', rel: 'noopener'}, t('pl_profile')) : null] : h('span', {class: 'soft'}, t('account_none'))), other.length ? [h('dt', {}, t('pl_names')), h('dd', {class: 'row'}, other.map((n) => h('span', {class: 'tag'}, n)))] : null,
-    banOf(p) ? [h('dt', {}, t('pl_ban')), h('dd', {class: 'row'}, h('span', {class: 'tag bad'}, banUntil(banOf(p))), h('span', {class: 'soft hint'}, banOf(p).rule ? t('grn_' + banOf(p).rule) : banOf(p).reason), button(t('unban'), unbanKey(p.key), 'small', {'data-focus': 'unban'}))] : null,
-    p.warnings.length ? [h('dt', {}, t('pl_warnings')), h('dd', {class: 'row'}, p.warnings.map((w) => h('span', {class: 'warned'}, t('grn_' + w.rule), h('span', {class: 'dots', role: 'img', 'aria-label': `${w.count} / ${w.allowed}`}, Array.from({length: w.allowed}, (_, i) => h('i', {class: i < w.count ? 'on' : ''}))), h('b', {}, `${w.count} / ${w.allowed}`), h('span', {class: 'soft hint'}, (w.count >= w.allowed ? t('pl_warn_last') + ' ' : '') + ago(w.last)))), button(t('pl_pardon'), act(() => postPeople({action: 'pardon', key: p.key}, 'pl_pardoned')), 'small', {'data-focus': 'pardon'}))] : null,
+    banOf(p) ? [h('dt', {}, t('pl_ban')), h('dd', {class: 'row'}, h('span', {class: 'tag bad'}, banUntil(banOf(p))), h('span', {class: 'soft hint'}, banWhy(banOf(p))), button(t('edit'), act(() => changeBan(banOf(p))), 'small', {'data-focus': 'ban-edit'}), button(t('unban'), unbanKey(p.key), 'small', {'data-focus': 'unban'}))] : null,
+    warningsOf(p).length ? [h('dt', {}, t('pl_warnings')), h('dd', {class: 'row'}, warningsOf(p).map((w) => h('span', {class: 'warned'}, t('grn_' + w.rule), h('span', {class: 'dots', role: 'img', 'aria-label': `${w.count} / ${w.of}`}, Array.from({length: w.of}, (_, i) => h('i', {class: i < w.count ? 'on' : ''}))), h('b', {}, `${w.count} / ${w.of}`), h('span', {class: 'soft hint'}, w.rule === 'auto_ban' ? (w.count === w.of - 1 ? t('pl_warn_ban') + ' ' : '') : w.count >= w.of ? t('pl_warn_last') + ' ' : '', w.until ? t('pl_warn_until', new Date(w.until) - Date.now() < 86400000 ? clock(w.until) : when(w.until)) : t('pl_warn_never')))), button(t('pl_pardon'), act(() => postPeople({action: 'pardon', key: p.key}, 'pl_pardoned')), 'small', {'data-focus': 'pardon'}))] : null,
     h('dt', {}, t('pl_note')), h('dd', {class: 'row'}, h('span', {class: 'note-text' + (p.note ? '' : ' soft')}, p.note || t('pl_no_note')), button(t('edit'), act(() => editNote(p)), 'small', {'data-focus': 'pn'})))),
   d ? h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('pl_addresses'))), addresses(p, d)) : null,
   d ? timeline(p, d) : h('section', {class: 'sheet'}, h('div', {class: 'empty'}, t('loading'))));
@@ -251,10 +262,10 @@ function logFound() {
 }
 function banList() {
   const unban = (b) => act(async () => { await api('action', {action: 'unban', value: String(b.id)}); await loadPlayers(); drawView(); }, 'unbanned');
-  const add = act(async () => { const r = await ask({title: t('pl_ban_new'), help: t('pl_ban_new_help'), ok: t('ban'), bad: true, fields: [h('label', {class: 'field'}, t('address'), h('input', {name: 'ip', required: true, maxlength: '45', placeholder: '203.0.113.7'})), reasonField(), daysField()]}); if (!r) return; await api('action', {action: 'ban_address', value: r.ip.trim(), text: r.text, days: +r.days}); toast(t('banned')); await loadPlayers(); drawView(); });
+  const add = act(async () => { const r = await ask({title: t('pl_ban_new'), help: t('pl_ban_new_help'), ok: t('ban'), bad: true, fields: [h('label', {class: 'field'}, t('address'), h('input', {name: 'ip', required: true, maxlength: '45', placeholder: '203.0.113.7'})), ruleField(), reasonField(), daysField()]}); if (!r) return; await api('action', {action: 'ban_address', value: r.ip.trim(), rule: r.rule, text: r.text, days: +r.days}); toast(t('banned')); await loadPlayers(); drawView(); });
   const list = S.people.blocks, names = (b) => S.people.players.filter((p) => p.key === b.key || p.ips.includes(b.ip));
   return [S.firewall ? null : h('div', {class: 'note bad', style: {marginBottom: '18px'}}, t('firewall_missing')), h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {class: 'grow'}, t('bans')), button(t('pl_ban_new'), add, 'small')), h('p', {class: 'pad soft hint'}, t('bans_help')),
-    list.length ? h('div', {class: 'table'}, h('table', {}, h('tbody', {}, list.map((b) => h('tr', {oncontextmenu: contextMenu(() => [b.ip, [t('unban'), unban(b)], [t('copy_address'), () => copyText(b.ip)]])}, h('td', {class: 'nowrap'}, h('code', {}, b.ip)), h('td', {}, h('div', {class: 'row'}, names(b).map((p) => h('button', {type: 'button', class: 'chip', onclick: act(() => pickPerson(p.key))}, personName(p))), h('span', {class: 'soft hint'}, [banUntil(b), b.rule ? t('grn_' + b.rule) : b.reason].filter(Boolean).join(' · ')))), h('td', {class: 'num'}, button(t('unban'), unban(b), 'small'))))))) : h('div', {class: 'empty'}, t('no_bans')))];
+    list.length ? h('div', {class: 'table'}, h('table', {}, h('tbody', {}, list.map((b) => h('tr', {oncontextmenu: contextMenu(() => [b.ip, [t('edit'), () => changeBan(b)], [t('unban'), unban(b)], [t('copy_address'), () => copyText(b.ip)]])}, h('td', {class: 'nowrap'}, h('code', {}, b.ip)), h('td', {}, h('div', {class: 'row'}, names(b).map((p) => h('button', {type: 'button', class: 'chip', onclick: act(() => pickPerson(p.key))}, personName(p))), h('span', {class: 'soft hint'}, [banUntil(b), banWhy(b)].filter(Boolean).join(' · ')))), h('td', {class: 'num nowrap'}, button(t('edit'), act(() => changeBan(b)), 'small', {'data-focus': 'bane-' + b.id}), ' ', button(t('unban'), unban(b), 'small'))))))) : h('div', {class: 'empty'}, t('no_bans')))];
 }
 const TAGS = {admin: ['[Admin]', '[A]', '«A»', '©', '§'], moderator: ['[Mod]', '[M]', '«M»', '®', '¤'], trusted: ['[VIP]', '[+]', '«+»', '·', '™']};
 const roleMark = (p) => nameTag(p.role && S.people.tags[p.role]);

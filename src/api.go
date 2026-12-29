@@ -321,13 +321,14 @@ func (s *server) postAction(w http.ResponseWriter, r *http.Request, a *Admin) {
 		Key    string
 		Text   string
 		Value  string
+		Rule   string
 		Days   int
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	reason := cleanText(in.Text)
-	if len(reason) > 200 || in.Days < 0 || in.Days > 3650 {
+	if len(reason) > 200 || in.Days < 0 && !(in.Days == -1 && in.Action == "ban_change") || in.Days > 3650 || in.Rule != "" && ruleDefOf(in.Rule) == nil {
 		fail(w, http.StatusBadRequest, "bad_text")
 		return
 	}
@@ -349,7 +350,10 @@ func (s *server) postAction(w http.ResponseWriter, r *http.Request, a *Admin) {
 		if in.Action == "kick" {
 			kind, length = "kicked", kickLength
 		}
-		err = s.keepOut(r.Context(), who, kind, reason, "", length)
+		if in.Action == "kick" {
+			in.Rule = ""
+		}
+		err = s.keepOut(r.Context(), who, kind, reason, in.Rule, length)
 		s.log(a, in.Action, "%s %s", who.Name, reason)
 	case "ban_address": // somebody who is not here now
 		ip, e := netip.ParseAddr(strings.TrimSpace(in.Value))
@@ -357,20 +361,33 @@ func (s *server) postAction(w http.ResponseWriter, r *http.Request, a *Admin) {
 			fail(w, http.StatusBadRequest, "ban_address")
 			return
 		}
-		b := block{IP: ip.String(), Reason: reason}
+		b := block{IP: ip.String(), Reason: reason, Rule: in.Rule}
 		if in.Key != "" && in.Key != noKey && validKey(in.Key) {
 			b.Key, b.Name = in.Key, s.db.playerName(in.Key)
 		}
 		err = s.blocks.add(r.Context(), b, length)
 		s.log(a, "ban_address", "%s %s", ip, reason)
+	case "ban_change":
+		id, _ := strconv.ParseInt(in.Value, 10, 64)
+		var name string
+		name, err = s.blocks.change(r.Context(), id, reason, in.Rule, in.Days)
+		if err == nil {
+			s.log(a, "ban_change", "%s", strings.TrimSpace(name+" "+in.Rule+" "+reason))
+			s.hub.broadcast("history", nil)
+		}
 	case "unban":
 		id, _ := strconv.ParseInt(in.Value, 10, 64)
-		name := ""
+		name, key := "", ""
+		for _, b := range s.blocks.list(true) {
+			if b.ID == id { // with one address free the player would only be blocked again
+				key = b.Key
+			}
+		}
 		err = s.blocks.remove(func(b *block) bool {
 			if b.ID == id {
 				name = b.Name + " " + b.IP
 			}
-			return b.ID == id
+			return b.ID == id || key != "" && b.Key == key
 		})
 		s.log(a, "unban", "%s", strings.TrimSpace(name))
 	default:

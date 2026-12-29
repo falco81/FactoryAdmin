@@ -132,7 +132,7 @@ func TestRules(t *testing.T) {
 	if err != nil || g.opt("night", "to") != 360 || g.num("flood") != 6 || g.Rules["bad_words"].Words == "" {
 		t.Error(err, g)
 	}
-	if l := g.list("cs"); len(l) != 1 || l[0] != "V noci je server zavřený, 23:00–06:00." {
+	if l := g.list("cs"); len(l) != 1 || l[0] != "1. V noci je server zavřený, 23:00–06:00." {
 		t.Error(l)
 	}
 	for i := range ruleDefs { // no placeholder may stay in a sentence

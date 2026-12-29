@@ -1,5 +1,23 @@
 # Changes
 
+## 1.2.0 (2026-12-29)
+
+Server rules, warnings and bans work like in OpenTTDAdmin:
+
+* The text of the rules is numbered: how to behave first, then your own rules, then what the server keeps by itself
+* **Where players see it**: switches put the rules into the message after the first join, after every later join, or into the
+  answer to `!rules`. The rest of the message stays as you wrote it
+* **Automatic ban**: choose which disconnections count (rude words, flooding, names like the team, idle players), within how
+  many days and for how long. Rules that lead to a ban are marked
+* Bans can be edited: the rule that was broken, the reason and the length. The rule can also be chosen for a new ban.
+  **Allow again** frees all addresses of the player, before the other ones brought the ban back
+* New rule **Names like the server team**. The server cannot change names, so it warns and then disconnects
+* Warnings and disconnections survive a restart of FactoryAdmin. For each rule you choose when warnings are forgotten, or never.
+  The card of a player shows how many disconnections are left before a ban and when warnings end
+* The chat says why somebody is being disconnected or banned. A player who is already being disconnected is not punished twice
+* Votes: only players who have been here for a while have a voice, who left has none, a player kept by a vote is spared for a
+  while, and votes are in the record of the rules
+
 ## 1.1.1 (2026-12-29)
 
 * Live data with Satisfactory 1.2.6, which does not know the function of Ficsit Remote Monitoring on the port of the game

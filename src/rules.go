@@ -22,10 +22,11 @@ import (
 
 type ruleOption struct {
 	Key     string   `json:"key"`
-	Kind    string   `json:"kind"` // number, choice, clock (minutes of the day) or weekday (0 is Sunday)
+	Kind    string   `json:"kind"` // number, choice, clock (minutes of the day), weekday (0 is Sunday) or pick
 	Unit    string   `json:"unit,omitempty"`
 	Limits  [3]int64 `json:"limits"` // default, minimum, maximum
 	Choices []string `json:"choices,omitempty"`
+	Picks   []int64  `json:"picks,omitempty"` // usual values of a pick
 }
 
 type ruleDef struct {
@@ -37,6 +38,8 @@ type ruleDef struct {
 	Danger  bool         `json:"danger,omitempty"` // it ends the running game
 	Live    bool         `json:"live,omitempty"`   // it needs the mod
 	Quiet   bool         `json:"quiet,omitempty"`  // players are not told about it
+	Warns   bool         `json:"warns,omitempty"`  // warnings come before the disconnection
+	Bans    bool         `json:"bans,omitempty"`   // disconnections by chosen rules lead to a ban
 	Options []ruleOption `json:"optionDefs,omitempty"`
 	english string
 	czech   string
@@ -48,6 +51,11 @@ func number(key, unit string, standard, least, most int64) ruleOption {
 
 func choice(key string, list ...string) ruleOption {
 	return ruleOption{Key: key, Kind: "choice", Limits: [3]int64{0, 0, int64(len(list) - 1)}, Choices: list}
+}
+
+// pickOf offers the usual values. The limits are those of the list.
+func pickOf(key string, standard int64, picks []int64) ruleOption {
+	return ruleOption{Key: key, Kind: "pick", Limits: [3]int64{standard, slices.Min(picks), slices.Max(picks)}, Picks: picks}
 }
 
 func clockOf(key string, standard int64) ruleOption {
@@ -86,16 +94,18 @@ var ruleDefs = []ruleDef{
 		english: "Places kept for regular players: {n}. Regular is who has played here for {hours}.", czech: "Míst vyhrazených pro stálé hráče: {n}. Stálý je ten, kdo tu odehrál {hours}."},
 	{Key: "idle", Group: "players", Live: true, Number: []int64{60, 5, 1440}, Unit: "minutes", english: "Who does not move for {n} is disconnected when the server is full.",
 		czech: "Kdo se {n} nepohne, toho server odpojí, když je plno."},
+	{Key: teamNames, Group: "players", Live: true, Warns: true, Number: []int64{2, 0, 10}, Unit: "count", Words: true, Options: []ruleOption{pickOf("forget", never, forgetChoices)},
+		english: "Do not pretend to be an administrator of the server. The server disconnects who comes again with such a name.", czech: "Nevydávej se za správce serveru. Kdo s takovým jménem přijde znovu, toho server odpojí."},
 	{Key: "night", Group: "players", Options: []ruleOption{clockOf("from", 23*60), clockOf("to", 6*60)}, english: "The server is closed at night, {from}–{to}.", czech: "V noci je server zavřený, {from}–{to}."},
 
-	{Key: "bad_words", Group: "chat", Live: true, Number: []int64{2, 0, 10}, Unit: "count", Words: true, Options: []ruleOption{number("forget", "minutes", 60, 1, 43200)}, english: "No rude words in the chat. The server disconnects who does not stop.",
+	{Key: "bad_words", Group: "chat", Live: true, Warns: true, Number: []int64{2, 0, 10}, Unit: "count", Words: true, Options: []ruleOption{pickOf("forget", 60, forgetChoices)}, english: "No rude words in the chat. The server disconnects who does not stop.",
 		czech: "V chatu žádná sprostá slova. Kdo nepřestane, toho server odpojí."},
-	{Key: "flood", Group: "chat", Live: true, Number: []int64{6, 3, 50}, Unit: "count", Options: []ruleOption{number("forget", "minutes", 60, 1, 43200)}, english: "Do not flood the chat. The server disconnects who does not stop.",
+	{Key: "flood", Group: "chat", Live: true, Warns: true, Number: []int64{6, 3, 50}, Unit: "count", Options: []ruleOption{pickOf("forget", 60, forgetChoices)}, english: "Do not flood the chat. The server disconnects who does not stop.",
 		czech: "Nezahlcuj chat. Kdo nepřestane, toho server odpojí."},
-	{Key: "auto_ban", Group: "chat", Number: []int64{3, 1, 20}, Unit: "count", Options: []ruleOption{number("within", "days", 30, 1, 365), number("length", "days", 7, 0, 3650)}, english: "Who gets disconnected for the chat {n}× within {within} is banned {length}.",
-		czech: "Koho server odpojí kvůli chatu {n}× za {within}, dostane ban {length}."},
+	{Key: banRule, Group: "chat", Bans: true, Number: []int64{3, 1, 20}, Unit: "count", Options: []ruleOption{pickOf("within", 30, withinChoices), pickOf("length", 30, lengthChoices)}, english: "Who gets disconnected for {for} {n}× within {within} is banned {length}.",
+		czech: "Koho server odpojí za {for} {n}× za {within}, dostane ban {length}."},
 
-	{Key: "vote_kick", Group: "votes", Live: true, Number: []int64{60, 51, 100}, Unit: "percent", Options: []ruleOption{number("voters", "count", 3, leastToKick, 50), number("time", "seconds", 60, 20, 300), number("away", "minutes", 15, 1, 1440), number("wait", "minutes", 15, 1, 1440)},
+	{Key: "vote_kick", Group: "votes", Live: true, Number: []int64{60, 51, 100}, Unit: "percent", Options: []ruleOption{number("voters", "count", 3, leastToKick, 50), number("stay", "minutes", 10, 0, 1440), number("time", "seconds", 60, 20, 300), number("away", "minutes", 15, 1, 1440), number("wait", "minutes", 15, 1, 1440), number("spare", "minutes", 60, 0, 1440)},
 		english: "Players can vote somebody out: !votekick NAME, then !yes or !no. It takes {n} of the players and at least 3 voices.", czech: "Hráči můžou někoho vyhodit hlasováním: !votekick JMÉNO, pak !ano nebo !ne. Je potřeba {n} hráčů a nejméně 3 hlasy."},
 	{Key: "vote_restart", Group: "votes", Live: true, Number: []int64{60, 50, 100}, Unit: "percent", Options: []ruleOption{number("voters", "count", 2, 1, 50), number("time", "seconds", 60, 20, 300), number("wait", "minutes", 60, 5, 1440)},
 		english: "Players can vote for a restart of the server: !voterestart, then !yes or !no. It takes {n} of the players.", czech: "Hráči můžou hlasovat o restartu serveru: !voterestart, pak !ano nebo !ne. Je potřeba {n} hráčů."},
@@ -115,6 +125,13 @@ const commonRudeWords = "kurva, kurvo, kurvy, kurvu, zkurv*, vykurv*, pica, pico
 var withoutAccents = strings.NewReplacer("á", "a", "ä", "a", "č", "c", "ć", "c", "ď", "d", "é", "e", "ě", "e", "ę", "e", "ą", "a", "í", "i", "ĺ", "l", "ľ", "l", "ł", "l", "ň", "n", "ń", "n",
 	"ó", "o", "ô", "o", "ö", "o", "ř", "r", "ŕ", "r", "š", "s", "ś", "s", "ß", "ss", "ť", "t", "ú", "u", "ů", "u", "ü", "u", "ý", "y", "ž", "z", "ź", "z", "ż", "z")
 
+func (d *ruleDef) words() string {
+	if d.Key == teamNames {
+		return commonTeamWords
+	}
+	return commonRudeWords
+}
+
 func ruleDefOf(key string) *ruleDef {
 	for i := range ruleDefs {
 		if ruleDefs[i].Key == key {
@@ -130,9 +147,10 @@ type ruleState struct {
 	Words   string           `json:"words,omitempty"`
 	Text    string           `json:"text,omitempty"` // instead of the standard sentence
 	Options map[string]int64 `json:"options,omitempty"`
-	Save    string           `json:"save,omitempty"` // for a new game: name of the last save
-	From    string           `json:"from,omitempty"` // the save it starts from, a new world when empty
-	Game    *newGameInput    `json:"game,omitempty"` // the new world
+	Counts  []string         `json:"counts,omitempty"` // rules whose disconnections lead to a ban
+	Save    string           `json:"save,omitempty"`   // for a new game: name of the last save
+	From    string           `json:"from,omitempty"`   // the save it starts from, a new world when empty
+	Game    *newGameInput    `json:"game,omitempty"`   // the new world
 }
 
 type ownRule struct {
@@ -160,11 +178,11 @@ func parseRules(text string) (*gameRules, error) {
 			r.Number = d.Number[0]
 		}
 		if d.Words && strings.Trim(r.Words, " ,*") == "" {
-			r.Words = commonRudeWords
+			r.Words = d.words()
 		}
 		o := map[string]int64{}
 		for _, x := range d.Options {
-			if v, there := r.Options[x.Key]; there && v >= x.Limits[1] && v <= x.Limits[2] {
+			if v, there := r.Options[x.Key]; there && x.allows(v) {
 				o[x.Key] = v
 			} else {
 				o[x.Key] = x.Limits[0]
@@ -172,6 +190,9 @@ func parseRules(text string) (*gameRules, error) {
 		}
 		if r.Options = o; d.Key == mapRule && r.Game == nil {
 			r.Game = &newGameInput{Session: "Factory {n}", Settings: map[string]string{}}
+		}
+		if d.Bans && r.Counts == nil {
+			r.Counts = []string{"bad_words", "flood"}
 		}
 		all[d.Key] = r
 	}
@@ -186,6 +207,10 @@ func (g *gameRules) on(key string) bool           { return g.Rules[key].On }
 func (g *gameRules) num(key string) int64         { return g.Rules[key].Number }
 func (g *gameRules) opt(key, option string) int64 { return g.Rules[key].Options[option] }
 
+func (o *ruleOption) allows(v int64) bool {
+	return v >= o.Limits[1] && v <= o.Limits[2] && (v != 0 || o.Kind != "pick" || slices.Contains(o.Picks, 0))
+}
+
 func checkRule(d *ruleDef, r *ruleState, meta map[string]settingMeta) error {
 	if d.Number == nil {
 		r.Number = 0
@@ -193,13 +218,26 @@ func checkRule(d *ruleDef, r *ruleState, meta map[string]settingMeta) error {
 		return codeError("msg_number")
 	}
 	for _, x := range d.Options {
-		if v, there := r.Options[x.Key]; !there || v < x.Limits[1] || v > x.Limits[2] {
+		if v, there := r.Options[x.Key]; !there || !x.allows(v) {
 			return codeError("msg_number")
 		}
 	}
 	r.Text = cleanText(r.Text)
 	if utf8.RuneCountInString(r.Text) > 300 || len(r.Words) > 3000 {
 		return codeError("msg_long")
+	}
+	if !d.Bans {
+		r.Counts = nil
+	} else {
+		counts := []string{}
+		for _, o := range offences { // in this order
+			if slices.Contains(r.Counts, o.key) {
+				counts = append(counts, o.key)
+			}
+		}
+		if r.Counts = counts; len(counts) == 0 {
+			return codeError("rules_counts")
+		}
 	}
 	if d.Key != mapRule {
 		r.Save, r.From, r.Game = "", "", nil
@@ -243,11 +281,11 @@ func amount(n int64, unit, lang string) string {
 		case "days":
 			return plural(n, "den", "dny", "dní")
 		case "hours":
-			return plural(n, "hodina", "hodiny", "hodin")
+			return plural(n, "hodinu", "hodiny", "hodin")
 		case "minutes":
-			return plural(n, "minuta", "minuty", "minut")
+			return plural(n, "minutu", "minuty", "minut")
 		case "seconds":
-			return plural(n, "sekunda", "sekundy", "sekund")
+			return plural(n, "sekundu", "sekundy", "sekund")
 		case "percent":
 			return strconv.FormatInt(n, 10) + " %"
 		}
@@ -302,10 +340,7 @@ func (r ruleState) sentence(d *ruleDef, lang string) string {
 			vars["when"] = pick("on "+day+" at ", "v "+day+" v ") + clockText(r.Options["clock"])
 		}
 	case "auto_ban":
-		vars["length"] = pick("for ", "na ") + vars["length"]
-		if r.Options["length"] == 0 {
-			vars["length"] = pick("for good", "napořád")
-		}
+		vars["length"], vars["within"], vars["for"] = banLength(r.Options["length"], lang), amount(r.Options["within"], "days", lang), offenceNames(r.Counts, lang)
 	case contestRule:
 		vars["every"] = [][2]string{{"this week", "na tento týden"}, {"today", "na dnešek"}, {"this month", "na tento měsíc"}}[r.Options["every"]][map[bool]int{false: 0, true: 1}[cs]]
 		vars["what"] = [][2]string{{"points of the AWESOME Sink", "bodů AWESOME Sinku"}, {"coupons", "kuponů"}, {"buildings", "staveb"}, {"tiers", "tierů"}}[r.Options["what"]][map[bool]int{false: 0, true: 1}[cs]]
@@ -325,27 +360,59 @@ func (r ruleState) sentence(d *ruleDef, lang string) string {
 	return fill(s, vars)
 }
 
-func (g *gameRules) list(lang string) (out []string) {
-	for i := range ruleDefs {
-		d := &ruleDefs[i]
-		if r := g.Rules[d.Key]; r.On && !d.Quiet {
-			out = append(out, r.sentence(d, lang))
+// useful tells rules that only mean something together with another one.
+func (g *gameRules) useful(key string) bool {
+	switch key {
+	case banRule:
+		return len(g.counted()) > 0
+	case mapRule:
+		return g.opt(mapRule, "days")+g.opt(mapRule, "hours")+g.opt(mapRule, "tier") > 0
+	}
+	return true
+}
+
+// list numbers the rules: first how to behave, then the rules of the administrator, then what the server keeps.
+func (g *gameRules) list(lang string) []string {
+	out := []string{}
+	add := func(s string) {
+		if s != "" {
+			out = append(out, fmt.Sprintf("%d. %s", len(out)+1, s))
 		}
 	}
-	for _, o := range g.Own {
-		if o.On {
-			out = append(out, o.Text)
+	for _, words := range []bool{true, false} {
+		for i := range ruleDefs {
+			d := &ruleDefs[i]
+			if r := g.Rules[d.Key]; r.On && !d.Quiet && (d.Group == "words") == words && g.useful(d.Key) {
+				if d.Bans {
+					r.Counts = g.counted()
+				}
+				add(r.sentence(d, lang))
+			}
+		}
+		if words {
+			for _, o := range g.Own {
+				if o.On {
+					add(o.Text)
+				}
+			}
 		}
 	}
 	return out
 }
 
-/* ---- keeping them ---- */
-
-type warning struct {
-	Count int
-	Last  time.Time
+// text is the value {rules}.
+func (g *gameRules) text() string {
+	if g.Lang != "both" {
+		return strings.Join(g.list(g.Lang), "\n")
+	}
+	cs, en := g.list("cs"), g.list("en")
+	if len(cs) == 0 {
+		return ""
+	}
+	return strings.Join(cs, "\n") + "\n\n" + strings.Join(en, "\n")
 }
+
+/* ---- keeping them ---- */
 
 type idle struct {
 	x, y, z float64
@@ -391,7 +458,9 @@ type rules struct {
 
 	mu      sync.Mutex
 	now     *gameRules
-	warned  map[string]*warning
+	warned  map[string]*warnings
+	turned  map[string]time.Time // players who are being disconnected
+	spared  map[string]time.Time // players whom a vote has kept, and until when nobody can try again
 	spoke   map[string][]time.Time
 	strikes map[string][]time.Time
 	still   map[uint32]*idle
@@ -415,7 +484,8 @@ func (r *rules) load() error {
 		return err
 	}
 	r.mu.Lock()
-	r.now, r.voted = g, map[string]time.Time{}
+	r.now, r.voted, r.turned, r.spared = g, map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	r.loadWarnings()
 	r.mu.Unlock()
 	r.srv.db.jsonOption("contest", &r.contest)
 	return nil
@@ -428,13 +498,7 @@ func (r *rules) text() string {
 	if g == nil {
 		return ""
 	}
-	out := []string{}
-	for _, l := range map[string][]string{"en": {"en"}, "cs": {"cs"}, "both": {"en", "cs"}}[g.Lang] {
-		if t := g.list(l); len(t) > 0 {
-			out = append(out, strings.Join(t, "\n"))
-		}
-	}
-	return strings.Join(out, "\n")
+	return g.text()
 }
 
 // say writes to players in the language of the rules.
@@ -467,13 +531,13 @@ func (r *rules) chat(m ChatMessage) {
 			who = c
 		}
 	}
-	if who.ID == 0 || r.exempt(who) {
+	if who.ID == 0 || r.exempt(who) || r.isLeaving(who.Key) {
 		return
 	}
 	g, now := r.current(), time.Now()
 	ctx := context.Background()
 	if g.on("bad_words") && hasWord(m.Text, g.Rules["bad_words"].Words) {
-		r.offence(ctx, who, "bad_words", g.num("bad_words"), g.opt("bad_words", "forget"), "no rude words, please", "prosím bez sprostých slov")
+		go r.offence(ctx, who, "bad_words", 0, "Please no rude words.", "Prosím bez sprostých slov.")
 		return
 	}
 	if g.on("flood") {
@@ -486,88 +550,9 @@ func (r *rules) chat(m ChatMessage) {
 		}
 		r.mu.Unlock()
 		if over {
-			r.offence(ctx, who, "flood", 1, g.opt("flood", "forget"), "not so many messages at once, please", "prosím ne tolik zpráv najednou")
+			go r.offence(ctx, who, "flood", 0, "Please do not flood the chat.", "Prosím nezahlcuj chat.")
 		}
 	}
-}
-
-func (r *rules) offence(ctx context.Context, c Client, rule string, allowed, forget int64, en, cs string) {
-	r.mu.Lock()
-	k := c.Key + rule
-	w := r.warned[k]
-	if w == nil || time.Since(w.Last) > time.Duration(forget)*time.Minute {
-		w = &warning{}
-		r.warned[k] = w
-	}
-	w.Count++
-	w.Last = time.Now()
-	n := int64(w.Count)
-	r.mu.Unlock()
-	if n <= allowed {
-		r.say(ctx, fmt.Sprintf("%s, %s (%d/%d)", r.srv.named(c.Name, c.Key), en, n, allowed), fmt.Sprintf("%s, %s (%d/%d)", r.srv.named(c.Name, c.Key), cs, n, allowed))
-		r.srv.history.add("rule_warned", c, fmt.Sprintf("%s %d/%d", rule, n, allowed))
-		return
-	}
-	r.pardonOne(k)
-	g := r.current()
-	kind, length := "rule_kick", kickLength
-	if g.on("auto_ban") {
-		r.mu.Lock()
-		list := append(slices.DeleteFunc(r.strikes[c.Key], func(t time.Time) bool { return time.Since(t) > time.Duration(g.opt("auto_ban", "within"))*24*time.Hour }), time.Now())
-		r.strikes[c.Key] = list
-		if int64(len(list)) >= g.num("auto_ban") {
-			kind, length = "rule_ban", time.Duration(g.opt("auto_ban", "length"))*24*time.Hour
-			delete(r.strikes, c.Key)
-		}
-		r.mu.Unlock()
-	}
-	if err := r.srv.keepOut(ctx, c, kind, rule, rule, length); err != nil {
-		logErr("rules", err)
-		return
-	}
-	r.srv.db.addAudit(rulesName, kind, c.Name+" "+rule)
-}
-
-func (r *rules) pardonOne(k string) { r.mu.Lock(); delete(r.warned, k); r.mu.Unlock() }
-
-// pardon forgets the warnings of one player or of everybody.
-func (r *rules) pardon(key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for k := range r.warned {
-		if key == "" || strings.HasPrefix(k, key) {
-			delete(r.warned, k)
-		}
-	}
-	if key == "" {
-		r.strikes = map[string][]time.Time{}
-	} else {
-		delete(r.strikes, key)
-	}
-}
-
-type shownWarning struct {
-	Rule    string    `json:"rule"`
-	Count   int       `json:"count"`
-	Allowed int64     `json:"allowed"`
-	Last    time.Time `json:"last"`
-}
-
-func (r *rules) warningsNow() map[string][]shownWarning {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := map[string][]shownWarning{}
-	for k, w := range r.warned {
-		if len(k) > 64 {
-			rule := k[64:]
-			allowed := r.now.Rules[rule].Number
-			if rule == "flood" {
-				allowed = 1
-			}
-			out[k[:64]] = append(out[k[:64]], shownWarning{rule, w.Count, allowed, w.Last})
-		}
-	}
-	return out
 }
 
 // playedHours is how long somebody has been here in all visits.
@@ -586,6 +571,7 @@ func (r *rules) arrived(ctx context.Context, c Client) {
 		r.closeDoor(ctx, c, "night")
 		return
 	}
+	go r.lookName(ctx, c)
 	if !g.on("reserved") {
 		return
 	}
@@ -596,18 +582,35 @@ func (r *rules) arrived(ctx context.Context, c Client) {
 	if r.playedHours(c.Key) >= float64(g.opt("reserved", "hours")) {
 		return
 	}
-	time.Sleep(10 * time.Second)
+	if !r.pause(ctx, 10) {
+		return
+	}
 	r.say(ctx, c.Name+", the last places are kept for regular players. Try it later, please.", c.Name+", poslední místa jsou pro stálé hráče. Zkus to prosím později.")
-	time.Sleep(10 * time.Second)
+	if !r.pause(ctx, 10) {
+		return
+	}
 	r.closeDoor(ctx, c, "reserved")
 }
 
+func (r *rules) pause(ctx context.Context, seconds int) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(time.Duration(seconds) * time.Second):
+		return true
+	}
+}
+
 func (r *rules) closeDoor(ctx context.Context, c Client, rule string) {
+	if r.leaving(c.Key, time.Now()) {
+		return
+	}
 	if err := r.srv.keepOut(ctx, c, "rule_kick", rule, rule, kickLength); err != nil {
+		r.stays(c.Key)
 		logErr("rules", err)
 		return
 	}
-	r.srv.db.addAudit(rulesName, "rule_kick", c.Name+" "+rule)
+	r.srv.db.addAudit(rulesName, "rule_kick", c.Name+": "+rule)
 }
 
 func inNight(t time.Time, from, to int64) bool {
@@ -722,7 +725,9 @@ func (r *rules) lookIdle(ctx context.Context, s Snapshot, g *gameRules, now time
 		since := o.since
 		r.mu.Unlock()
 		if c.Placed && !r.exempt(c) && s.Game.Limit > 0 && len(s.Clients) >= s.Game.Limit && now.Sub(since) >= time.Duration(g.num("idle"))*time.Minute {
-			r.closeDoor(ctx, c, "idle")
+			if !r.isLeaving(c.Key) {
+				go r.punish(ctx, c, "idle", "You have not moved for a long time and the server is full.", "Dlouho se nehýbeš a server je plný.")
+			}
 			return
 		}
 	}
@@ -1078,10 +1083,15 @@ func (r *rules) startVote(ctx context.Context, rule string, who Client, name str
 		}
 		b.target = c
 	}
+	stay := time.Duration(g.opt(rule, "stay")) * time.Minute
 	for _, c := range s.Clients {
-		if b.target.ID == 0 || voiceOf(c) != voiceOf(b.target) {
+		if (b.target.ID == 0 || voiceOf(c) != voiceOf(b.target)) && (stay == 0 || time.Since(c.Since) >= stay || r.stayed(c) >= stay) {
 			b.who[voiceOf(c)] = true
 		}
+	}
+	if !b.who[voiceOf(who)] {
+		r.say(ctx, who.Name+", you have to be here for "+amount(g.opt(rule, "stay"), "minutes", "en")+" before you can vote.", who.Name+", hlasovat můžeš, až tu budeš "+amount(g.opt(rule, "stay"), "minutes", "cs")+".")
+		return
 	}
 	if int64(len(b.who)) < g.opt(rule, "voters") {
 		r.say(ctx, fmt.Sprintf("There are not enough players for a vote, it takes %d.", g.opt(rule, "voters")), fmt.Sprintf("Na hlasování je tu málo hráčů, je jich potřeba %d.", g.opt(rule, "voters")))
@@ -1091,7 +1101,8 @@ func (r *rules) startVote(ctx context.Context, rule string, who Client, name str
 	r.mu.Lock()
 	busy := r.vote != nil
 	soon := now.Sub(r.voted[voiceOf(who)]) < time.Duration(g.opt(rule, "wait"))*time.Minute
-	if !busy && !soon {
+	spared := rule == "vote_kick" && now.Before(r.spared[b.target.Key])
+	if !busy && !soon && !spared {
 		r.vote = b
 		r.voted[voiceOf(who)] = now
 	}
@@ -1099,6 +1110,8 @@ func (r *rules) startVote(ctx context.Context, rule string, who Client, name str
 	switch {
 	case busy:
 		r.say(ctx, "Another vote is running. Write !yes or !no.", "Už se hlasuje. Napiš !ano nebo !ne.")
+	case spared:
+		r.say(ctx, "There was a vote about "+b.target.Name+" a while ago. Try it later or tell an administrator.", "O hráči "+b.target.Name+" se nedávno hlasovalo. Zkus to později nebo to řekni správci.")
 	case soon:
 		r.say(ctx, "Wait a while before your next vote.", "Před dalším hlasováním chvíli počkej.")
 	default:
@@ -1106,16 +1119,54 @@ func (r *rules) startVote(ctx context.Context, rule string, who Client, name str
 		if rule == "vote_kick" {
 			en, cs = "Disconnect "+b.target.Name+"?", "Odpojit hráče "+b.target.Name+"?"
 		}
+		r.srv.db.addAudit(rulesName, "rule_vote", who.Name+" → "+b.about())
 		tail := fmt.Sprintf(" (%d/%d)", 1, b.need)
 		r.say(ctx, en+" Write !yes or !no."+tail, cs+" Napiš !ano nebo !ne."+tail)
 		r.endVote(ctx, now)
 	}
 }
 
+// stayed says how long a player has been on the server, also before a restart of FactoryAdmin.
+func (r *rules) stayed(c Client) time.Duration {
+	var seconds int64
+	if r.srv.db.db.QueryRow(`SELECT TIMESTAMPDIFF(SECOND,started,UTC_TIMESTAMP()) FROM visits WHERE id=?`, r.srv.history.visitOf(c)).Scan(&seconds) != nil {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// about is the short form for the record, the same in every language.
+func (b *ballot) about() string {
+	if b.rule == "vote_kick" {
+		return b.target.Name
+	}
+	return "restart"
+}
+
+// count says how many are for it and whether the vote is decided. Who has left has no voice any more.
+func (b *ballot) count(here []Client) (yes int, passed, failed bool) {
+	left := map[string]bool{}
+	for _, c := range here {
+		if v := voiceOf(c); b.who[v] {
+			left[v] = true
+		}
+	}
+	no := 0
+	for v, said := range b.voices {
+		if left[v] && said {
+			yes++
+		} else if left[v] {
+			no++
+		}
+	}
+	return yes, yes >= b.need, len(left)-no < b.need
+}
+
 func (r *rules) voice(ctx context.Context, who Client, yes bool) {
 	r.mu.Lock()
 	b := r.vote
-	if b != nil && b.who[voiceOf(who)] {
+	allowed := b != nil && b.who[voiceOf(who)]
+	if allowed {
 		b.voices[voiceOf(who)] = yes
 	}
 	r.mu.Unlock()
@@ -1123,46 +1174,65 @@ func (r *rules) voice(ctx context.Context, who Client, yes bool) {
 		r.say(ctx, "There is no vote now.", "Teď se o ničem nehlasuje.")
 		return
 	}
+	if !allowed {
+		r.say(ctx, who.Name+", you have no voice in this vote. Only players who were here before it have one.", who.Name+", v tomhle hlasování hlas nemáš. Mají ho jen hráči, kteří tu byli už dřív.")
+		return
+	}
 	r.endVote(ctx, time.Now())
 }
 
 // endVote decides a vote when enough voices are in or the time is over.
 func (r *rules) endVote(ctx context.Context, now time.Time) {
+	g, here := r.current(), r.srv.game.snapshot().Clients
 	r.mu.Lock()
 	b := r.vote
 	if b == nil {
 		r.mu.Unlock()
 		return
 	}
-	yes, no := 0, 0
-	for _, v := range b.voices {
-		if v {
-			yes++
-		} else {
-			no++
-		}
-	}
-	passed, failed := yes >= b.need, len(b.who)-no < b.need || now.After(b.ends)
-	if passed || failed {
+	yes, passed, failed := b.count(here)
+	failed = failed || now.After(b.ends)
+	gone := b.rule == "vote_kick" && !slices.ContainsFunc(here, func(c Client) bool { return c.ID == b.target.ID })
+	off := !g.on(b.rule)
+	if passed || failed || gone || off {
 		r.vote = nil
 	}
+	if b.rule == "vote_kick" && !gone && !off {
+		if passed { // the same players cannot go on with the next one at once
+			for v, said := range b.voices {
+				if said {
+					r.voted[v] = now
+				}
+			}
+		} else if failed {
+			r.spared[b.target.Key] = now.Add(time.Duration(g.opt(b.rule, "spare")) * time.Minute)
+		}
+	}
 	r.mu.Unlock()
+	if off {
+		return
+	}
+	if gone {
+		r.say(ctx, b.target.Name+" has left, the vote is over.", b.target.Name+" už tu není, hlasování končí.")
+		return
+	}
 	if !passed && !failed {
 		return
 	}
 	if !passed {
 		r.say(ctx, fmt.Sprintf("The vote has failed (%d/%d).", yes, b.need), fmt.Sprintf("Hlasování neprošlo (%d/%d).", yes, b.need))
+		r.srv.db.addAudit(rulesName, "rule_vote", fmt.Sprintf("%s ✗ %d/%d", b.about(), yes, b.need))
 		return
 	}
 	r.say(ctx, fmt.Sprintf("The vote has passed (%d/%d).", yes, b.need), fmt.Sprintf("Hlasování prošlo (%d/%d).", yes, b.need))
-	g := r.current()
+	r.srv.db.addAudit(rulesName, "rule_vote", fmt.Sprintf("%s ✓ %d/%d", b.about(), yes, b.need))
 	if b.rule == "vote_restart" {
 		r.srv.db.addAudit(rulesName, "vote_restart", "")
 		go func() { logErr("vote", r.srv.restartGame(context.WithoutCancel(ctx), "restart")) }()
 		return
 	}
 	logErr("vote", r.srv.keepOut(ctx, b.target, "rule_kick", "vote_kick", "vote_kick", time.Duration(g.opt("vote_kick", "away"))*time.Minute))
-	r.srv.db.addAudit(rulesName, "rule_kick", b.target.Name+" vote")
+	r.srv.db.addAudit(rulesName, "rule_kick", b.target.Name+": vote_kick")
 }
 
 /* ---- web interface ---- */
@@ -1173,6 +1243,7 @@ func (s *server) getRules(w http.ResponseWriter, _ *http.Request, _ *Admin) {
 	type shown struct {
 		*ruleDef
 		ruleState
+		Useful   bool              `json:"useful"`
 		Sentence map[string]string `json:"sentence"`
 		Standard map[string]string `json:"standard"`
 	}
@@ -1181,7 +1252,7 @@ func (s *server) getRules(w http.ResponseWriter, _ *http.Request, _ *Admin) {
 		d, x := &ruleDefs[i], g.Rules[ruleDefs[i].Key]
 		plain := x
 		plain.Text = ""
-		list = append(list, shown{d, x, map[string]string{"en": x.sentence(d, "en"), "cs": x.sentence(d, "cs")}, map[string]string{"en": plain.sentence(d, "en"), "cs": plain.sentence(d, "cs")}})
+		list = append(list, shown{d, x, g.useful(d.Key), map[string]string{"en": x.sentence(d, "en"), "cs": x.sentence(d, "cs")}, map[string]string{"en": plain.sentence(d, "en"), "cs": plain.sentence(d, "cs")}})
 	}
 	l, err := s.db.auditOf(rulesName, 50)
 	if err != nil {
@@ -1198,14 +1269,15 @@ func (s *server) getRules(w http.ResponseWriter, _ *http.Request, _ *Admin) {
 		}
 		return &t
 	}
-	reply(w, map[string]any{"rules": list, "own": g.Own, "lang": g.Lang, "text": r.text(), "log": l, "contest": contest, "contestKinds": contestKinds, "restart": opt(restart), "change": opt(change), "life": r.life(snap), "starts": startPlaces})
+	reply(w, map[string]any{"rules": list, "own": g.Own, "lang": g.Lang, "text": r.text(), "log": l, "uses": r.uses(), "contest": contest, "contestKinds": contestKinds, "restart": opt(restart), "change": opt(change), "life": r.life(snap), "starts": startPlaces})
 }
 
 func (s *server) postRules(w http.ResponseWriter, r *http.Request, a *Admin) {
 	var in struct {
-		Action, Key, Lang string
-		Rule              ruleState
-		Own               []ownRule
+		Action, Key, Lang, Event string
+		Rule                     ruleState
+		Own                      []ownRule
+		On                       bool
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -1228,6 +1300,18 @@ func (s *server) postRules(w http.ResponseWriter, r *http.Request, a *Admin) {
 			s.rules.setRestart(time.Time{})
 			s.rules.setChange(time.Time{})
 		}
+	case "use":
+		if !slices.Contains(ruleMessages, in.Event) {
+			fail(w, http.StatusBadRequest, "bad_request")
+			return
+		}
+		if err := s.rules.use(in.Event, in.On); err != nil {
+			oops(w, err)
+			return
+		}
+		s.log(a, "message_rule", "%s: {rules} %v", in.Event, in.On)
+		reply(w, ok)
+		return
 	case "own":
 		if len(in.Own) > 30 {
 			fail(w, http.StatusBadRequest, "bad_value")
@@ -1260,7 +1344,11 @@ func (s *server) postRules(w http.ResponseWriter, r *http.Request, a *Admin) {
 	s.rules.mu.Lock()
 	s.rules.now = g
 	s.rules.mu.Unlock()
-	s.log(a, "rules", "%s %s", in.Action, in.Key)
+	what := in.Action
+	if in.Action == "rule" {
+		what = in.Key + map[bool]string{true: ": on", false: ": off"}[in.Rule.On]
+	}
+	s.log(a, "rules", "%s", what)
 	s.hub.broadcast("rules", nil)
 	reply(w, ok)
 }

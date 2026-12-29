@@ -21,9 +21,12 @@ function alwaysRow() {
 async function rulesDo(body) {
   try { await api('rules', body); } finally { await loadRules(); drawView(); }
 }
+const minutes = (n) => t(n < 60 ? 'gr_forget_min' : n < 1440 ? 'gr_forget_hours' : 'gr_forget_days', n < 60 ? n : n < 1440 ? n / 60 : n / 1440);
+const OFFENCES = ['bad_words', 'flood', 'team_names', 'idle'], isOn = (k) => S.rules.rules.find((r) => r.key === k).on;
+const leadsToBan = (r) => r.on && isOn('auto_ban') && S.rules.rules.find((x) => x.bans).counts.includes(r.key);
 const withValue = (fn) => (v) => act(() => fn(v))();
 const ruleLang = () => (S.rules.lang === 'both' ? LANG : S.rules.lang);
-const ruleBody = (r, more) => ({action: 'rule', key: r.key, rule: {on: r.on, number: r.number || 0, words: r.words || '', text: r.text || '', options: r.options, save: r.save || '', from: r.from || '', game: r.game || null, ...more}});
+const ruleBody = (r, more) => ({action: 'rule', key: r.key, rule: {on: r.on, number: r.number || 0, words: r.words || '', text: r.text || '', options: r.options, counts: r.counts, save: r.save || '', from: r.from || '', game: r.game || null, ...more}});
 
 async function switchRule(r, on) {
   if (on && r.key === 'new_map' && !(r.options.days + r.options.hours + r.options.tier)) { await changeRule({...r, on: true}); drawView(); return; }
@@ -34,13 +37,14 @@ async function switchRule(r, on) {
 function optionFields(r, v, field) {
   const o = v.options, rest = h('div', {class: 'stack', style: {gap: '18px'}});
   const pick = (d, items, more) => h('select', {onchange: (e) => { o[d.key] = +e.target.value; if (more) draw(); }}, items.map(([n, l]) => h('option', {value: n, selected: n === o[d.key]}, l)));
+  const picked = (d) => pick(d, [...new Set([...d.picks, o[d.key]])].map((n) => [n, d.key === 'forget' ? (n < 0 ? t('gr_forget_never') : minutes(n)) : n ? t('gr_forget_days', n) : t('gr_forever')]));
   const weekly = r.key === 'contest' ? 0 : 1;
-  const draw = () => rest.replaceChildren(...r.optionDefs.filter((d) => d.kind !== 'weekday' || o.every === weekly).map((d) => field(t(`gro_${r.key}_${d.key}`),
-    d.kind === 'choice' ? pick(d, d.choices.map((c, i) => [i, t('grc_' + c)]), true)
+  const draw = () => rest.replaceChildren(...r.optionDefs.filter((d) => d.kind !== 'weekday' || o.every === weekly).map((d) => field(t(d.kind === 'pick' ? 'gr_' + d.key : `gro_${r.key}_${d.key}`),
+    d.kind === 'pick' ? picked(d) : d.kind === 'choice' ? pick(d, d.choices.map((c, i) => [i, t('grc_' + c)]), true)
       : d.kind === 'weekday' ? pick(d, [1, 2, 3, 4, 5, 6, 0].map((n) => [n, weekdayName(n, 'long')]))
         : d.kind === 'clock' ? h('input', {type: 'time', required: true, value: `${String(Math.floor(o[d.key] / 60)).padStart(2, '0')}:${String(o[d.key] % 60).padStart(2, '0')}`, oninput: (e) => { const [a, b] = e.target.value.split(':'); if (b) o[d.key] = +a * 60 + +b; }})
           : h('input', {type: 'number', required: true, min: String(d.limits[1]), max: String(d.limits[2]), value: String(o[d.key]), oninput: (e) => { o[d.key] = +e.target.value; }}),
-    TEXT[`grh_${r.key}_${d.key}`] ? t(`grh_${r.key}_${d.key}`) : null)));
+    d.kind === 'pick' ? t(`gr_${d.key}_help`) : TEXT[`grh_${r.key}_${d.key}`] ? t(`grh_${r.key}_${d.key}`) : null)));
   draw();
   return [rest];
 }
@@ -58,10 +62,15 @@ function nextGameSheet() {
     h('div', {class: 'pad stack', style: {gap: '8px'}}, S.rules.change ? h('div', {class: 'note bad'}, t('gr_map_at', when(S.rules.change))) : null, up ? h('div', {class: 'soft'}, t('gr_restart_at', when(up))) : null,
       life.session ? h('div', {class: 'soft hint'}, t('nm_life', life.session, when(life.since))) : null, h('div', {}, r.from ? t('nm_starts_save', r.from) : t('nm_starts_new', r.game.session, t((START_PLACES.find((p) => p[0] === r.game.start) || START_PLACES[0])[1])))));
 }
+/** Which rules lead to a ban. */
+function offencesField(v) {
+  return h('fieldset', {class: 'field offences'}, h('legend', {}, h('b', {}, t('gr_counts'))), h('div', {class: 'offence-list'}, OFFENCES.map((k) => h('label', {}, h('span', {class: 'grow'}, t('grn_' + k)), isOn(k) ? null : h('span', {class: 'tag'}, t('gr_rule_off')),
+    h('span', {class: 'switch'}, h('input', {type: 'checkbox', checked: v.counts.includes(k), 'data-offence': k, onchange: (e) => { v.counts = OFFENCES.filter((x) => (x === k ? e.target.checked : v.counts.includes(x))); }}), h('span'))))), h('span', {class: 'soft hint'}, t('gr_counts_help')));
+}
 async function changeRule(r) {
   const map = r.key === 'new_map';
   if (map && !S.meta) S.meta = await (await fetch('settings.json')).json();
-  const v = {on: r.on, number: r.number || 0, words: r.words || '', text: r.text || '', options: {...r.options}, save: r.save || '', from: r.from || '', game: r.game ? structuredClone(r.game) : null}, box = h('div', {class: 'stack', style: {gap: '18px'}});
+  const v = {on: r.on, number: r.number || 0, words: r.words || '', text: r.text || '', options: {...r.options}, counts: r.counts || [], save: r.save || '', from: r.from || '', game: r.game ? structuredClone(r.game) : null}, box = h('div', {class: 'stack', style: {gap: '18px'}});
   if (v.game) v.game.settings = v.game.settings || {};
   const saves = map ? (await api('saves')).saves.filter((s) => !s.auto && !s.broken).map((s) => s.name) : [];
   let wrong = '';
@@ -69,6 +78,7 @@ async function changeRule(r) {
   const draw = () => box.replaceChildren(...[wrong ? h('div', {class: 'note bad', role: 'alert'}, wrong) : null,
     TEXT['grx_' + r.key] ? h('p', {class: 'soft'}, t('grx_' + r.key)) : null,
     r.limits ? field(t(TEXT['grl_' + r.key] ? 'grl_' + r.key : 'gr_unit_' + r.unit), h('input', {type: 'number', required: true, min: String(r.limits[1]), max: String(r.limits[2]), value: String(v.number), oninput: (e) => { v.number = +e.target.value; }})) : null,
+    r.bans ? offencesField(v) : null,
     ...(r.optionDefs ? optionFields(r, v, field) : []),
     map ? field(t('nm_from'), h('select', {onchange: (e) => { v.from = e.target.value; draw(); }}, h('option', {value: ''}, t('nm_new')), [...new Set([...(v.from ? [v.from] : []), ...saves])].map((n) => h('option', {value: n, selected: n === v.from}, t('nm_save', n)))), t('nm_from_help')) : null,
     map && !v.from ? newGameFields(v.game) : null,
@@ -96,13 +106,13 @@ function moveOwn(i, by) { const own = [...S.rules.own], [x] = own.splice(i, 1); 
 
 function ruleNote(r) {
   if (!r.on) return null;
-  if (r.key === 'auto_ban' && !S.rules.rules.some((x) => ['bad_words', 'flood'].includes(x.key) && x.on)) return t('gr_needs_chat');
+  if (!r.useful) return t(r.bans ? 'gr_needs_chat' : 'e_rules_goal');
   return r.live && S.game.connected && S.game.running && !S.game.script ? t('gr_needs_mod') : null;
 }
 function ruleRow(r) {
   const note = ruleNote(r), name = t('grn_' + r.key);
   return h('div', {class: 'rule flat' + (r.on ? ' on' : '')}, toggle(r.on, name, withValue((v) => switchRule(r, v)), 'gr-' + r.key),
-    h('div', {class: 'grow rule-main'}, h('div', {class: 'row', style: {gap: '8px'}}, h('b', {}, name), r.danger ? h('span', {class: 'tag temporary'}, t('gr_ends_game')) : null, r.live ? h('span', {class: 'tag'}, t('needs_mod_tag')) : null), h('div', {class: 'rule-text'}, r.sentence[ruleLang()]), note ? h('div', {class: 'bad-text hint'}, note) : null),
+    h('div', {class: 'grow rule-main'}, h('div', {class: 'row', style: {gap: '8px'}}, h('b', {}, name), r.danger ? h('span', {class: 'tag temporary'}, t('gr_ends_game')) : null, r.live ? h('span', {class: 'tag'}, t('needs_mod_tag')) : null, leadsToBan(r) ? h('span', {class: 'tag'}, t('gr_leads')) : null), h('div', {class: 'rule-text'}, r.sentence[ruleLang()]), note ? h('div', {class: 'bad-text hint'}, note) : null),
     button(t('edit'), act(() => changeRule(r)), 'small', {'data-focus': 'gre-' + r.key}));
 }
 function ownRow(o, i, all) {
@@ -121,6 +131,9 @@ PAGES.rules = () => {
     h('div', {class: 'stack'},
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {class: 'grow'}, t('gr_preview')), R.text ? button(t('gr_copy'), act(() => copyText(R.text)), 'small', {'data-focus': 'grcopy'}) : null), h('div', {class: 'pad stack', style: {gap: '14px'}},
         h('div', {class: 'field'}, h('b', {}, t('gr_lang')), h('div', {}, segment(R.lang, [['cs', 'Čeština'], ['en', 'English'], ['both', t('gr_lang_both')]], withValue((v) => rulesDo({action: 'lang', lang: v}))))),
-        h('div', {class: 'rules-text' + (R.text ? '' : ' soft')}, R.text || t('gr_none')), h('p', {class: 'soft hint'}, t('gr_uses_help')), h('div', {}, button(t('messages'), () => { S.msgTab = 'auto'; go('messages'); }, 'small')))),
+        h('div', {class: 'rules-text' + (R.text ? '' : ' soft')}, R.text || t('gr_none')), R.text.length > 900 ? h('p', {class: 'soft hint'}, t('gr_long')) : null)),
+      h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('gr_uses'))), h('p', {class: 'pad soft hint'}, t('gr_uses_help')),
+        R.uses.map((u) => h('div', {class: 'rule flat' + (u.on ? ' on' : '')}, toggle(u.on, t('ev_' + u.event), withValue((v) => rulesDo({action: 'use', event: u.event, on: v})), 'gru-' + u.event), h('div', {class: 'grow rule-main'}, h('b', {}, t('ev_' + u.event)), h('div', {class: 'rule-text'}, t('gru_' + u.event))),
+          button(t('edit'), () => { S.msgTab = 'auto'; go('messages'); }, 'small', {'data-focus': 'grue-' + u.event})))),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('gr_log'))), R.log.length ? h('div', {class: 'table'}, h('table', {}, h('tbody', {}, R.log.map((a) => h('tr', {}, h('td', {class: 'nowrap'}, when(a.time)), h('td', {}, TEXT['a_' + a.action] ? t('a_' + a.action) : a.action), h('td', {class: 'msg-cell'}, a.detail)))))) : h('div', {class: 'empty'}, t('gr_log_none')))))];
 };

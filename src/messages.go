@@ -352,7 +352,7 @@ func (m *messages) seed() error {
 	}
 	for _, x := range []struct{ event, template, text string }{
 		{"player_joined", "plain", "Welcome back, {player}!"},
-		{"player_first", "notice", "Welcome to {server}, {player}! {rules}"},
+		{"player_first", "notice", "Welcome to {server}, {player}!\n{rules}"},
 		{"player_left", "plain", "{player} has left the factory."},
 		{"milestone", "success", "Milestone reached: {value}"},
 		{"phase_reached", "ada", "Project Assembly has reached {value}."},

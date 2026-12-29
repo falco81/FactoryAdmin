@@ -491,11 +491,14 @@ function lineChart(pts, fmt) {
 
 /* ---- players ---- */
 const reasonField = () => h('label', {class: 'field'}, t('reason'), h('input', {name: 'text', maxlength: '150'}));
+/** Rules that somebody can break, for a ban given by hand. */
+const BREAKABLE = ['fair', 'no_dismantle', 'no_stealing', 'power_care', 'tidy', 'ask_plans', 'trains', 'nuclear', 'nodes', 'newcomers', 'team_names', 'bad_words', 'flood', 'idle', 'vote_kick'];
+const ruleField = (now = '') => h('label', {class: 'field'}, t('ban_rule'), h('select', {name: 'rule'}, h('option', {value: ''}, t('ban_rule_none')), [...new Set([...BREAKABLE, ...(now ? [now] : [])])].map((k) => h('option', {value: k, selected: k === now}, t('grn_' + k)))));
 const daysField = () => h('label', {class: 'field'}, t('ban_length'), h('select', {name: 'days'}, [1, 3, 7, 14, 30, 90, 365, 0].map((n) => h('option', {value: String(n), selected: !n}, n ? t('days_n', n) : t('forever')))));
 const players = {
   write: (c) => { S.drafts.chat = `@${c.name} `; go('chat'); setTimeout(() => { const i = document.querySelector('.send input'); if (i) i.focus(); }); },
   async kick(c) { const r = await ask({title: t('kick_title', c.name), help: t('kick_help'), ok: t('kick'), bad: true, fields: reasonField()}); if (r) { await api('action', {action: 'kick', client: c.id, text: r.text}); toast(t('kicked')); } },
-  async ban(c) { const r = await ask({title: t('ban_title', c.name), help: t('ban_help', c.ip), ok: t('ban'), bad: true, fields: [reasonField(), daysField()]}); if (r) { await api('action', {action: 'ban', client: c.id, text: r.text, days: +r.days}); toast(t('banned')); loadView().catch(report); } }
+  async ban(c) { const r = await ask({title: t('ban_title', c.name), help: t('ban_help', c.ip), ok: t('ban'), bad: true, fields: [ruleField(), reasonField(), daysField()]}); if (r) { await api('action', {action: 'ban', client: c.id, text: r.text, rule: r.rule, days: +r.days}); toast(t('banned')); loadView().catch(report); } }
 };
 /** The tag of a role in front of a name. */
 const nameTag = (tag) => (tag ? h('span', {class: 'name-tag'}, tag + ' ') : null);
