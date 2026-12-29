@@ -95,6 +95,22 @@ SteamCMD, the directory and the service `satisfactory`. Then open **Updates** an
 
     systemctl start factoryadmin-game-update@public
 
+### IPv6 for the game
+
+A server prepared by the installer listens on IPv4 and IPv6. One that was there before may listen on IPv4 only. When its name
+has an IPv6 address as well, connecting is then slow, because the game tries IPv6 first. Look at the ports 7777 and 8888:
+
+    ss -lntup | grep -E ':(7777|8888)\b'
+
+`*` or `[::]` means both, `0.0.0.0` means IPv4 only. To add IPv6, run `systemctl edit satisfactory`, enter these lines with your
+own command from `systemctl cat satisfactory`, and restart the game on the page **Overview**:
+
+    [Service]
+    ExecStart=
+    ExecStart=/home/steam/satisfactory/FactoryServer.sh -unattended -Port=7777 -ReliablePort=8888 -multihome=::
+
+If IPv6 is later switched off in the system, remove `-multihome=::` again.
+
 ### Firewall
 
 With rules in `/etc/iptables/rules.v4` and `rules.v6` (iptables-persistent) or with ufw the installer asks whether to open the

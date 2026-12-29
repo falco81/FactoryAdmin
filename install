@@ -197,6 +197,9 @@ find_game() { # sets fresh=1 when Satisfactory still has to be installed
 prepare_game() {
     [ "$fresh" = 1 ] || return 0
     local http2_listen='' http2_on='' # not used here, but fill knows them
+    # By itself the game may listen on IPv4 only. "::" means IPv4 and IPv6, but needs a system with IPv6.
+    local multihome=''
+    [ ! -s /proc/net/if_inet6 ] || multihome=' -multihome=::'
     say "Preparing the Satisfactory server"
     id "$user" >/dev/null 2>&1 || useradd -m -d "$home" -s /bin/bash "$user"
     group=$(id -gn "$user")
@@ -294,7 +297,7 @@ put() { # put TARGET < contents
 
 fill() { # fill TEMPLATE
     sed -e "s|@USER@|$user|g; s|@GROUP@|$group|g; s|@HOME@|$home|g; s|@GAME_DIR@|$game_dir|g; s|@GAME_PARENT@|$(dirname "$game_dir")|g; s|@SERVICE@|$service|g" \
-        -e "s|@GAME_PORT@|$game_port|g; s|@RELIABLE_PORT@|$reliable_port|g" \
+        -e "s|@GAME_PORT@|$game_port|g; s|@RELIABLE_PORT@|$reliable_port|g; s|@MULTIHOME@|${multihome:-}|g" \
         -e "s|@HOSTNAME@|$host|g; s|@PORT@|$web_port|g; s|@CERT@|$etc/tls/server.crt|g; s|@KEY@|$etc/tls/server.key|g" \
         -e "s|@HTTP2_LISTEN@|$http2_listen|g; s|@HTTP2_ON@|$http2_on|g" "$here/deploy/$1"
 }

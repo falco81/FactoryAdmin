@@ -10,7 +10,7 @@ User=@USER@
 Group=@GROUP@
 WorkingDirectory=@GAME_DIR@
 Environment=HOME=@HOME@
-ExecStart=@GAME_DIR@/FactoryServer.sh -unattended -Port=@GAME_PORT@ -ReliablePort=@RELIABLE_PORT@
+ExecStart=@GAME_DIR@/FactoryServer.sh -unattended -Port=@GAME_PORT@ -ReliablePort=@RELIABLE_PORT@@MULTIHOME@
 KillSignal=SIGINT
 Restart=on-failure
 RestartSec=10

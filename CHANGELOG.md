@@ -1,5 +1,11 @@
 # Changes
 
+## 1.5.1 (2026-12-29)
+
+* `./install` prepares a new game server so that it listens on IPv6 as well as IPv4, when the system has IPv6. Before, a name with an
+  IPv6 address could make connecting slow, because the game listened on IPv4 only. The service of a game server that is there already is
+  not changed, `README.md` tells how to do it
+
 ## 1.5.0 (2026-12-29)
 
 * New page **Editor** for the running game, with the mod FactoryAdmin Live: give and take items, look into inventories, heal and
