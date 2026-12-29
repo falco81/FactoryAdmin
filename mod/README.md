@@ -36,8 +36,8 @@ gigabytes and several hours for the first time. The steps follow the
    * Packages: *Authoring*, *SDK (C++)*
    * Deployment platforms: *Linux*, and for Windows *Visual Studio 2019*, *Visual Studio 2022*, *Game Core*
    * no plug-ins
-6. Download [build.ps1](https://raw.githubusercontent.com/falco81/FactoryAdmin/main/mod/build.ps1) (right-click, save as) and run in
-   PowerShell in the folder where you saved it:
+6. Download [build.ps1](https://raw.githubusercontent.com/falco81/FactoryAdmin/main/mod/build.ps1) (right-click, save as) into the
+   folder where the project should be, without accents in its path, and run it there in PowerShell:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File build.ps1
@@ -45,5 +45,5 @@ gigabytes and several hours for the first time. The steps follow the
 
    It says what is missing. The first time it stops and asks you to put Wwise into the project, then run it again.
 
-The result is `C:\Modding\result\FactoryAdminLive.zip`. Upload it in FactoryAdmin on the page **Mods** as your own file. When a
+The result is `result\FactoryAdminLive.zip` in the same folder. Upload it in FactoryAdmin on the page **Mods** as your own file. When a
 build fails, the script names the log to send. Logs contain the name of your Windows account in paths.

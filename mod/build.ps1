@@ -1,14 +1,14 @@
 <#
 Builds the mod FactoryAdmin Live for the Linux dedicated server on Windows.
 
-    powershell -ExecutionPolicy Bypass -File build.ps1 [-Folder C:\Modding] [-CheckOnly]
+    powershell -ExecutionPolicy Bypass -File build.ps1 [-Folder D:\Modding] [-CheckOnly]
 
 It needs programs that you install by hand, see README.md next to this file. The script checks them first and says what is
-missing. It then downloads the modding project and the source of the mod into the folder, builds them and puts the result
-and the logs into the folder "result". It can be run again at any time, finished parts are not repeated.
+missing. It then downloads the modding project and the source of the mod next to itself, or into the given folder, builds
+them and puts the result and the logs into the folder "result". It can be run again at any time, finished parts are not repeated.
 #>
 param(
-    [string]$Folder = 'C:\Modding',
+    [string]$Folder = '',
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -31,7 +31,8 @@ function Invoke-Program([string]$Program, [string[]]$Arguments, [string]$Log) {
     } finally { $ErrorActionPreference = $before }
 }
 
-if ($Folder -notmatch '^[A-Za-z]:\\[A-Za-z0-9_\\-]+$') { Stop-Build 'Choose a folder without spaces and accents near the root of a drive, such as C:\Modding' }
+if (-not $Folder) { $Folder = $PSScriptRoot }
+if ($Folder -notmatch '^[A-Za-z]:\\[A-Za-z0-9_ .()\\-]+$') { Stop-Build "The folder $Folder cannot be used. Choose one on a drive, without accents and special characters." }
 $Folder = $Folder.TrimEnd('\')
 $Project = "$Folder\SatisfactoryModLoader"
 $Uproject = "$Project\FactoryGame.uproject"
@@ -71,6 +72,8 @@ if ($missing.Count) {
     $missing | ForEach-Object { Write-Host "  * $_" -ForegroundColor Yellow }
     exit 1
 }
+Write-Host "Folder: $Folder"
+if ($Folder.Length -gt 80) { Write-Host 'Warning: the path of the folder is long, some tools may fail with names over 260 characters' -ForegroundColor Yellow }
 Write-Host "Engine: $engine"
 Write-Host "Visual Studio: $vs"
 Write-Host "Toolchain: $clang"
@@ -84,7 +87,7 @@ if ($CheckOnly) { Write-Host 'Everything is there.' -ForegroundColor Green; exit
 New-Item -ItemType Directory -Force $Folder, $Result | Out-Null
 if (-not (Test-Path $Uproject)) {
     Say "Downloading the modding project $SmlTag"
-    if (Invoke-Program git @('clone', '--depth', '1', '--branch', $SmlTag, 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git', $Project)) { Stop-Build 'The modding project could not be downloaded.' }
+    if (Invoke-Program git @('clone', '-c', 'core.longpaths=true', '--depth', '1', '--branch', $SmlTag, 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git', $Project)) { Stop-Build 'The modding project could not be downloaded.' }
 }
 Say 'Downloading the newest source of the mod'
 if (Test-Path "$Source\.git") { $failed = Invoke-Program git @('-C', $Source, 'pull', '--ff-only') }
