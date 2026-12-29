@@ -23,7 +23,7 @@ func readScene(t *testing.T, b []byte) (sceneHead, [][4]float32) {
 	for _, g := range h.Groups {
 		total += g.Count
 	}
-	if b = b[4+n:]; len(b) != total*sceneSize {
+	if b = b[4+n:]; len(b) != total*(sceneSize+1) {
 		t.Fatalf("%d bytes for %d pieces", len(b), total)
 	}
 	rows := make([][4]float32, total)
@@ -72,6 +72,44 @@ func TestScene(t *testing.T) {
 	}
 	if readScene(t, packScene(nil, 1)); ownerName("Persistent_Level:PersistentLevel.Build_PowerPoleMk1_C_12.PowerConnection") != "Build_PowerPoleMk1_C_12" {
 		t.Error("owner of a connection")
+	}
+}
+
+func TestPaints(t *testing.T) {
+	flat := [4]float32{0, 0, 0, 1}
+	half := float32(math.Sqrt2 / 2)
+	green, blue := tint{0, 1, 0}, tint{0, 0, 1}
+	w := &world{Colours: make([][2]tint, 20), Things: []thing{
+		{Class: "Build_ConveyorLiftMk1_C", Name: "up", Turn: flat, Head: [4]float32{0, 0, half, half}, Long: 800, Swatch: "SwatchDesc_Slot2_C"},
+		{Class: "Build_ConveyorLiftMk1_C", Name: "down", X: 1000, Turn: flat, Head: flat, Long: -600},
+	}, Light: []thing{
+		{Class: "Build_Foundation_8x4_01_C", Turn: flat, Swatch: "SwatchDesc_FoundationOverride_C"},
+		{Class: "Build_Wall_8x4_01_C", Turn: flat, Swatch: "SwatchDesc_Custom_C", Paint: [2]tint{blue, green}},
+	}}
+	w.Colours[2] = [2]tint{green, blue}
+	b := packScene(w, 1)
+	h, rows := readScene(t, b)
+	paints := b[len(b)-len(rows):]
+	want := map[string][6]float64{
+		"Build_ConveyorLiftMk1_Bottom": {0, 1, 0, 0, 0, 1}, "Build_ConveyorLiftMk1_Top": {0, 1, 0, 0, 0, 1}, "Build_ConveyorLiftMk1_TopStart": h.Paints[0], "Build_ConveyorLiftMk1_BottomEnd": h.Paints[0],
+		"Build_Foundation_8x4_01_C": {0.373, 0.373, 0.373, 0.977, 0.579, 0.293}, "Build_Wall_8x4_01_C": {0, 0, 1, 0, 1, 0},
+	}
+	high := map[string]float32{"Build_ConveyorLiftMk1_Top": 8, "Build_ConveyorLiftMk1_BottomEnd": -6}
+	at := 0
+	for _, g := range h.Groups {
+		if c, ok := want[g.Class]; ok {
+			if got := h.Paints[paints[at]]; got != c {
+				t.Errorf("%s has the colours %v", g.Class, got)
+			}
+			if rows[at][2] != high[g.Class] {
+				t.Errorf("%s is at %v", g.Class, rows[at])
+			}
+			delete(want, g.Class)
+		}
+		at += g.Count
+	}
+	if len(want) > 0 {
+		t.Errorf("missing: %v", want)
 	}
 }
 

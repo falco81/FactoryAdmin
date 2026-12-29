@@ -135,10 +135,26 @@ public class Models(Func<string, IPackage?> shipped, string content, string targ
                 }
                 if (name == "Build_SpaceElevator") parts = Raised(parts);
                 if (Make(parts, Number, Near, Far) is { } made) Keep(name, made, way != "");
+                if (name.StartsWith("Build_ConveyorLift") && way != "") Heads(file.Path, name);
             }
             catch (Exception e) // one building less is no reason to lose the others
             {
                 Lose(e.GetType().Name + ": " + e.Message.ReplaceLineEndings(" "));
+            }
+        }
+        // Both ends of a lift. When it goes down, they change places and each has to look where the other one would.
+        void Heads(string path, string name)
+        {
+            string bottom = Said(Short(path), "mBottomMesh"), top = Said(Short(path), "mTopMesh");
+            if (Mesh(bottom) == null || Mesh(top) == null) return;
+            var (a, b) = Box(bottom);
+            var (c, d) = Box(top);
+            bool other = a.X + b.X > 0 != c.X + d.X > 0;
+            Console.WriteLine($"{name}: bottom {a} to {b}, top {c} to {d}{(other ? ", they look apart" : "")}");
+            var turned = new FTransform(new FRotator(0, other ? 180 : 0, 0), FVector.ZeroVector, FVector.OneVector);
+            foreach (var (end, mesh, at) in new[] { ("_Bottom", bottom, false), ("_Top", top, false), ("_BottomEnd", bottom, true), ("_TopStart", top, true) })
+            {
+                if (Make([new Part("head", mesh, at ? turned : new FTransform(FVector.ZeroVector), [])], Number, Near, Far) is { } made) Keep(name + end, made, false);
             }
         }
         // The station high over the Space Elevator grows with the phases of the game. Its meshes are named by them, their size is in the blueprint.
@@ -311,6 +327,18 @@ public class Models(Func<string, IPackage?> shipped, string content, string targ
         // Vehicles have a still mesh for the distance next to the one that moves.
         if (path.Contains("/BP_") && parts.Any(p => p.Mesh.Contains("/SK_"))) parts.RemoveAll(p => Regex.IsMatch(p.Mesh, @"_static$|_LOD\d", RegexOptions.IgnoreCase));
         return buildings[path] = (parts, way);
+    }
+
+    // What a building or that which it was made from says about a mesh.
+    string Said(string path, string name)
+    {
+        for (int i = 0; i < 6 && Asset(path) is { } asset; i++)
+        {
+            var exports = asset.GetExports().ToList();
+            if (Named(exports.FirstOrDefault(x => x.Name.StartsWith("Default__"))?.GetOrDefault<FPackageIndex?>(name)) is { Length: > 0 } mesh) return mesh;
+            path = Named(exports.OfType<UStruct>().FirstOrDefault(x => x.Class?.Name.ToString().EndsWith("GeneratedClass") == true)?.SuperStruct);
+        }
+        return "";
     }
 
     static float[] Seen(FLinearColor x) => new[] { x.R, x.G, x.B }.Select(x => (float)Math.Round(Math.Pow(Math.Clamp(x, 0, 1), 1 / 2.2), 3)).ToArray();
@@ -593,13 +621,17 @@ public class Models(Func<string, IPackage?> shipped, string content, string targ
             foreach (var (part, mesh, slots) in all)
             {
                 int share = Math.Max(60, most / all.Count);
+                string Slot(int index) => part.Paint.ElementAtOrDefault(index) is { Length: > 0 } other ? other : slots.ElementAtOrDefault(index) ?? "";
                 int Surface(int index)
                 {
-                    var paint = part.Paint.ElementAtOrDefault(index) is { Length: > 0 } other ? other : slots.ElementAtOrDefault(index) ?? "";
+                    var paint = Slot(index);
                     return Regex.IsMatch(paint, "Decal|Fog|Hologram|Invisible", RegexOptions.IgnoreCase) ? -1 : number(paint);
                 }
                 // The last level of a tree is a picture that turns to the player, it cannot be used here.
-                if (Fitting(mesh!.Levels.Where(l => l.Sections.Any(s => s.Triangles > 0 && Surface(s.Slot) >= 0)).ToList(), share) is not { } level) continue;
+                var levels = mesh!.Levels.Where(l => l.Sections.Any(s => s.Triangles > 0 && Surface(s.Slot) >= 0)).ToList();
+                // That of a building is a box with a picture in fixed colours, any other level is better.
+                if (near == Near && levels.Where(l => !l.Sections.Any(s => Slot(s.Slot).Contains("Imposter"))).ToList() is { Count: > 0 } real) levels = real;
+                if (Fitting(levels, share) is not { } level) continue;
                 int first = corners.Count;
                 var verts = level.At;
                 var s = part.At.Scale3D;

@@ -287,11 +287,15 @@ if (-not $gameFolder) {
     $tool = "$Source\mod\pictures"
     $shapeHash = "$((Get-FileHash "$tool\Models.cs").Hash) $((Get-FileHash "$tool\Names.cs").Hash)"
     $key = "$SmlTag $($data.Length) $($data.LastWriteTimeUtc.Ticks) $((Get-FileHash "$tool\Program.cs").Hash)"
+    # The landscape does not depend on what was changed in Models.cs since these two, so that it is not read again for nothing.
+    $landEnd = (Get-FileHash "$tool\Land.cs").Hash
+    $names = (Get-FileHash "$tool\Names.cs").Hash
+    $landKeys = @("$key $shapeHash $landEnd") + (@('91F553101804A27895992011B556D76AEB9759D9B46ABE73B9EEFA1E75CC6AFD', '3F91DFB3A5FBE72F38679FFA63C29DF899537164C429332D0F6A432CC0626EAB') | ForEach-Object { "$key $_ $names $landEnd" })
     $jobs = @(
         @{ To = $icons; List = 'icons.json'; Key = $key; More = @(); Log = $iconLog; Text = 'the pictures of items and buildings' },
         @{ To = $models; List = 'models.json'; Key = "$key $shapeHash"; More = @('models'); Log = "$Result\4-models.log"; Text = 'the shapes and surfaces of buildings, it may take several minutes,' },
-        @{ To = $land; List = 'land.json'; Key = "$key $shapeHash $((Get-FileHash "$tool\Land.cs").Hash)"; More = @('land'); Log = "$Result\5-land.log"; Text = 'the landscape with rocks, trees and water, it may take up to an hour,' }
-    ) | Where-Object { -not (Test-Path "$($_.To)\pictures.done") -or (Get-Content "$($_.To)\pictures.done" -TotalCount 1) -ne $_.Key }
+        @{ To = $land; List = 'land.json'; Key = $landKeys[0]; Same = $landKeys; More = @('land'); Log = "$Result\5-land.log"; Text = 'the landscape with rocks, trees and water, it may take up to an hour,' }
+    ) | Where-Object { -not (Test-Path "$($_.To)\pictures.done") -or (@($_.Key) + @($_.Same)) -notcontains (Get-Content "$($_.To)\pictures.done" -TotalCount 1) }
     if ($jobs) {
         try {
             $dotnet = Get-Dotnet

@@ -3,24 +3,23 @@
    see mod/pictures/Models.cs. What looks large is drawn whole, smaller things coarse and the smallest ones stay as the simple shapes in the same colour. */
 
 const MODELS = {classes: null, materials: [], version: '', shapes: new Map(), textures: new Map(), busy: 0, wait: [], power: 1, slow: 0, rest: 0, hold: 30000, raised: false, choice: null, changed: true};
-const LACQUER = [[0.98, 0.579, 0.292], [0.314, 0.366, 0.637]]; // what is not painted in the game has these two colours
 
 const SOLID_V = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec4 whole_p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q; layout(location=4) in uint num; layout(location=5) in vec2 t;
-uniform mat4 view; uniform vec3 eye, low, size; uniform int along; uniform float whole, grow;
-out vec3 vn, vp; out vec2 uv; flat out int id;
+uniform mat4 view; uniform vec3 eye, low, size; uniform int along; uniform float whole, grow; uniform vec3 paints[200];
+out vec3 vn, vp; out vec2 uv; flat out int id; flat out vec3 first, second;
 vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
 void main() {
   vec3 p = vec3(whole_p.xy, whole_p.z + whole_p.w / 32767.0); float len = at.w == 0.0 ? whole : at.w; vec3 l = low + p * size;
   if (along == 1) l.x = p.x * len; else if (along == 2) l.z = p.z * len;
   l += n * grow; vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
-  vn = turn(r, n); vp = w; uv = t; id = int(num); gl_Position = view * vec4(w, 1);
+  vn = turn(r, n); vp = w; uv = t; id = int(num & 16777215u); int k = int(num >> 24u) * 2; first = paints[k]; second = paints[k + 1]; gl_Position = view * vec4(w, 1);
 }`;
 const SOLID_F = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DArray;
-in vec3 vn, vp; in vec2 uv; flat in int id;
-uniform int mode, kind; uniform bool masked; uniform vec3 colour, first, second; uniform float alpha; uniform sampler2D skin, mask; uniform sampler2DArray layers;
+in vec3 vn, vp; in vec2 uv; flat in int id; flat in vec3 first, second;
+uniform int mode, kind; uniform bool masked, worn; uniform vec3 colour; uniform float alpha; uniform sampler2D skin, mask; uniform sampler2DArray layers;
 ${LIGHT}
 out vec4 frag;
 void main() {
@@ -30,10 +29,14 @@ void main() {
   vec3 c = colour; float gloss = 0.2, a = 1.0;
   if (kind == 0) {
     c = texture(skin, uv).rgb;
-    if (masked) { vec3 m = texture(mask, uv).rgb; c = mix(c, c * first, m.g); c = mix(c, c * second, m.b); c *= 0.45 + 0.55 * m.r; }
+    if (masked) { vec3 m = texture(mask, uv).rgb; c = mix(c, c * first, m.g); c = mix(c, c * second, m.b); if (worn) c *= 0.45 + 0.55 * m.r; }
+  } else if (kind == 4) { // nine surfaces in one small picture, the white ones are painted
+    ivec2 i = ivec2(floor(fract(uv) * 3.0)); c = texture(skin, uv).rgb; if (i.x == 0 && i.y < 2) c *= i.y == 0 ? first : second;
   } else if (kind == 1) { // nine surfaces, the place in the texture says which one it is
     ivec2 i = ivec2(floor(uv * 3.0)); int k = ((i.x % 3) + 3) % 3 + (((i.y % 3) + 3) % 3) * 3;
     c = texture(layers, vec3(uv * 3.0, float(k))).rgb; c *= k == 0 ? first : k == 3 ? second : k == 1 ? vec3(0.746, 0.768, 0.798) : k == 5 ? vec3(0.249) : vec3(1); if (k == 4 || k == 6) gloss = 0.5;
+  } else if (kind == 5) { // a picture of machines in orange, what is orange gets the paint
+    c = texture(skin, uv).rgb; float o = clamp((c.r - c.b) * 1.6, 0.0, 1.0); c = mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), first, o);
   } else if (kind == 3) { c = vec3(0.62, 0.78, 0.82); gloss = 1.0; a = 0.32; }
   frag = vec4(haze(shine(c, normalize(vn + vec3(0, 0, 1e-5)), vp, gloss), vp), a);
 }`;
@@ -46,7 +49,7 @@ const modelUrl = (name) => name.startsWith('land/') ? `api/land/file?name=${enco
 async function loadModels() {
   const d = await api('models'), any = Object.keys(d.classes || {}).length > 0; if (d.version === MODELS.version && any === !!MODELS.classes) return;
   const gl = G3.gl; if (gl) { for (const s of MODELS.shapes.values()) dropShape(gl, s); for (const x of MODELS.textures.values()) if (x.tex) gl.deleteTexture(x.tex); }
-  Object.assign(MODELS, {classes: any ? d.classes : null, materials: d.materials || [], version: d.version, shapes: new Map(), textures: new Map(), wait: [], choice: null, changed: true}); ask3D(); if (G3.cv) drawLiveBar();
+  Object.assign(MODELS, {classes: any ? d.classes : null, materials: (d.materials || []).map((m) => m.k === 0 && /_TX_FactoryLod_BC/.test(m.t) ? {...m, k: 4, m: ''} : m.k === 0 && /_TX_Imposter/.test(m.t) ? {...m, k: 5, m: ''} : {...m, worn: !/_TX_Railing_01_MaskAO/.test(m.m) || /Railing|Pillar|Pipe_?Junction/.test(m.t)}), version: d.version, shapes: new Map(), textures: new Map(), wait: [], choice: null, changed: true}); ask3D(); if (G3.cv) drawLiveBar();
 }
 function dropShape(gl, s) { for (const l of s.lods || []) { gl.deleteVertexArray(l.vao); gl.deleteBuffer(l.corners); gl.deleteBuffer(l.numbers); } }
 
@@ -55,7 +58,6 @@ function startModels(gl, program) {
   MODELS.shapes = new Map(); MODELS.textures = new Map(); MODELS.wait = []; MODELS.choice = null; MODELS.changed = true;
   G3.solid = program(SOLID_V, SOLID_F); MODELS.buffer = gl.createBuffer(); MODELS.single = gl.createBuffer(); MODELS.smooth = gl.getExtension('EXT_texture_filter_anisotropic');
   const {p, u} = G3.solid; gl.useProgram(p); [['shade', 1], ['skin', 4], ['mask', 5], ['layers', 6]].forEach(([n, i]) => u[n] && gl.uniform1i(u[n], i));
-  gl.uniform3fv(u.first, LACQUER[0]); gl.uniform3fv(u.second, LACQUER[1]);
 }
 
 /** At most a few files at once, the rest waits for its turn. */
@@ -110,13 +112,15 @@ function textureOf(name, place, mirrored) {
 /** Parts that lie along a way are repeated, so that long ones are not stretched. */
 const copiesOf = (s, along, len) => along ? Math.max(1, Math.min(40, Math.round(Math.abs(len) / Math.max(0.2, s.size[along === 1 ? 0 : 2])))) : 1;
 
-/** The mean colour of a shape for its simple form in the distance, so that the change is hardly seen. */
+/** The mean colour of a shape for its simple form in the distance, so that the change is hardly seen: what has always the same colour and how much of both paints. */
 function toneOf(s) {
-  if (s.tone !== undefined) return s.tone; const sum = [0, 0, 0]; let all = 0;
+  if (s.tone !== undefined) return s.tone; const sum = new Array(9).fill(0); let all = 0; const add = (k, c, much) => c.forEach((v, i) => { sum[k * 3 + i] += v * much; });
   for (const [n, , numbers] of s.lods[s.lods.length - 1].parts) {
-    const m = MODELS.materials[n]; if (m.k === 3) continue; let c = m.k === 1 ? LACQUER[0] : m.c;
-    if (m.k === 0) { const x = MODELS.textures.get(m.t); if (!x || !x.mean) return null; c = x.mean.map((v, i) => v * m.c[i]); }
-    c.forEach((v, i) => { sum[i] += v * numbers; }); all += numbers;
+    const m = MODELS.materials[n]; if (m.k === 3) continue; all += numbers;
+    if (m.k === 1 || m.k > 3) { add(0, [0.27, 0.27, 0.28], numbers * 0.6); add(1, [0.9, 0.9, 0.9], numbers * 0.4); continue; }
+    if (m.k !== 0) { add(0, m.c, numbers); continue; }
+    const x = MODELS.textures.get(m.t), y = MODELS.textures.get(m.m); if (!x || !x.mean || m.m && (!y || !y.mean)) { textureOf(m.t, 4, m.r); textureOf(m.m, 5, m.r); return null; } const [, p, q] = m.m ? y.mean : [0, 0, 0];
+    add(0, x.mean, numbers * Math.max(0, 1 - p - q)); add(1, x.mean, numbers * p); add(2, x.mean, numbers * q);
   }
   return s.tone = all ? sum.map((v) => v / all) : null;
 }
@@ -142,7 +146,7 @@ function chooseParts(dt) {
   const v = G3.values, words = MODELS.words && MODELS.words.buffer === v.buffer ? MODELS.words : MODELS.words = new Uint32Array(v.buffer, v.byteOffset, G3.count * 6), {level} = MODELS, STEP = 8, bins = [new Float64Array(160), new Float64Array(160)], list = [], WHOLE = 0.05, COARSE = 0.006;
   const looks = (i, r, long) => r / Math.max(1, Math.hypot(v[i * 6] - e[0], v[i * 6 + 1] - e[1], v[i * 6 + 2] - e[2]) - long);
   for (const g of G3.groups) {
-    g.model = null; if (M.off.has(g.kind) || M.off.has(g.cls)) continue; const s = modelOf(g.cls); if (!s) continue; const along = g.shape.along;
+    g.model = null; if (M.off.has(g.kind) || M.off.has(g.cls)) continue; const s = modelOf(g.look); if (!s) continue; const along = g.shape.along;
     if (!s.lods) { for (let i = g.from; i < g.from + g.count; i++) if (looks(i, 4, along ? Math.abs(v[i * 6 + 3]) : 0) > COARSE) { askShape(s); break; } continue; }
     const near = s.lods[0].cost, coarse = s.lods[s.lods.length - 1].cost, [x, y, z] = s.size, r = Math.min(60, Math.max(1, Math.hypot(along === 1 ? 0 : x, y, along === 2 ? 0 : z) / 2)); list.push([g, s, r]);
     for (let i = g.from; i < g.from + g.count; i++) {
@@ -167,7 +171,7 @@ function chooseParts(dt) {
       const k = level[i], len = v[i * 6 + 3] || g.shape.whole || 1, n = k === 2 ? 1 : copiesOf(s, along, len); let way = null;
       if (n > 1) { const q = [words[i * 6 + 4], words[i * 6 + 5]], half = (x) => (x << 16 >> 16) / 32767, x = half(q[0]), y = half(q[0] >>> 16), z = half(q[1]), w = half(q[1] >>> 16); way = along === 1 ? [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)] : [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]; }
       for (let c = 0; c < n; c++) {
-        const o = at[k]++ * 7; for (let j = 0; j < 6; j++) out[o + j] = words[i * 6 + j]; out[o + 6] = i + 1;
+        const o = at[k]++ * 7; for (let j = 0; j < 6; j++) out[o + j] = words[i * 6 + j]; out[o + 6] = i + 1 | G3.paint[i] << 24;
         if (way) { for (let j = 0; j < 3; j++) real[o + j] += way[j] * len * c / n; real[o + 3] = len / n; }
       }
     }
@@ -175,11 +179,12 @@ function chooseParts(dt) {
   const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.buffer); gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, total * 7), gl.DYNAMIC_DRAW); MODELS.choice = {total, whole: l0, coarse: l1};
 }
 
+const STATION = 23500; // metres, there the rope ends
 /** The station that the rope of the Space Elevator ends at. It grows with the phases of the game. */
 function stationOver(hidden) {
   const g = G3.groups.find((x) => x.cls === 'Build_SpaceElevator_C'); if (!g || !g.count || hidden(g) || !modelsOn()) return null;
   const s = modelOf('BP_ProjectAssembly_' + Math.min(5, Number(/\d+$/.exec(G3.phase || '0') || 0))); if (!s) return null; if (!s.lods) { askShape(s); return null; } if (!s.lods.length) return null;
-  const b = new ArrayBuffer(24), v = new DataView(b); [G3.values[g.from * 6], G3.values[g.from * 6 + 1], 0, 0].forEach((n, i) => v.setFloat32(i * 4, n, true)); v.setInt16(20, 32767, true); // always turned the same way
+  const b = new ArrayBuffer(24), v = new DataView(b); [G3.values[g.from * 6], G3.values[g.from * 6 + 1], STATION - s.low[2], 0].forEach((n, i) => v.setFloat32(i * 4, n, true)); v.setInt16(20, 32767, true); // always turned the same way
   const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, MODELS.single); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW); return s;
 }
 
@@ -191,9 +196,9 @@ function drawShape(s, lod, along, whole, buffer, stride, from, count, mode, glas
   gl.uniform3fv(u.low, s.low); gl.uniform3fv(u.size, s.size); gl.uniform1i(u.along, along); gl.uniform1f(u.whole, whole || 1);
   for (const [n, first, numbers] of parts) {
     if (!mode) {
-      const m = MODELS.materials[n]; let kind = m.k; const place = kind === 1 ? 6 : 4, tex = kind < 2 ? textureOf(m.t, place, m.r) : null, mask = kind === 0 ? textureOf(m.m, 5, m.r) : null; if (kind < 2 && !tex) kind = 2;
+      const m = MODELS.materials[n]; let kind = m.k; const place = kind === 1 ? 6 : 4, own = kind < 2 || kind > 3, tex = own ? textureOf(m.t, place, m.r) : null, mask = kind === 0 ? textureOf(m.m, 5, m.r) : null; if (own && !tex) kind = 2;
       if (tex) { gl.activeTexture(gl.TEXTURE0 + place); gl.bindTexture(place === 6 ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, tex); } if (mask) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mask); }
-      gl.uniform1i(u.kind, kind); gl.uniform1i(u.masked, mask ? 1 : 0); gl.uniform3fv(u.colour, m.c);
+      gl.uniform1i(u.kind, kind); gl.uniform1i(u.masked, mask ? 1 : 0); gl.uniform1i(u.worn, m.worn ? 1 : 0); gl.uniform3fv(u.colour, m.c);
     } else if (mode === 3 && MODELS.materials[n].k === 3) continue;
     gl.drawElementsInstanced(gl.TRIANGLES, numbers, l.kind, first * l.each, count);
   }

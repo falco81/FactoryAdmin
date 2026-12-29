@@ -273,10 +273,18 @@ type thing struct {
 	Line []float32  // belts, pipes and rails: points along the way in metres, from X, Y, Z
 	Long float64    // height of a lift, length of a beam
 	Ends [2]string  // power lines: names of both buildings
+
+	Swatch string     // which of the colours of the factory it is painted with
+	Paint  [2]tint    // its own colours, when it is painted with them
+	Head   [4]float32 // how the upper end of a lift is turned
 }
+
+// tint is red, green and blue as the game counts with them.
+type tint [3]float32
 
 // world is what a saved game tells about the factory.
 type world struct {
+	Colours  [][2]tint // the first and the second colour of each swatch
 	Head     *saveHead
 	Things   []thing
 	Light    []thing // foundations, walls and other parts without a life of their own
@@ -503,7 +511,7 @@ func (r *worldReader) object(o *objectHead, raw []byte, version, ue5 int) {
 	need := interesting(o.class)
 	manager := false
 	switch o.class {
-	case "FGResourceSinkSubsystem", "BP_GamePhaseManager_C", "BP_SchematicManager_C", "BP_MapManager_C", "FGMapManager", "BP_Train_C", "FGLightweightBuildableSubsystem", "BP_TrainStationIdentifier_C", "FGTrainStationIdentifier", "BP_PlayerState_C":
+	case "FGResourceSinkSubsystem", "BP_GamePhaseManager_C", "BP_SchematicManager_C", "BP_MapManager_C", "FGMapManager", "BP_Train_C", "FGLightweightBuildableSubsystem", "BP_TrainStationIdentifier_C", "FGTrainStationIdentifier", "BP_PlayerState_C", "BP_GameState_C", "BP_BuildableSubsystem_C":
 		manager = true
 	}
 	if !need && !manager {
@@ -540,6 +548,17 @@ func (r *worldReader) object(o *objectHead, raw []byte, version, ue5 int) {
 			w.Points, _ = a[0].(int64)
 		}
 		w.Coupons = number("mNumResourceSinkCoupons")
+	case o.class == "BP_GameState_C", o.class == "BP_BuildableSubsystem_C":
+		for _, name := range []string{"mBuildingColorSlots_Data", "mColorSlots_Data"} {
+			a, ok := v[name].([]any)
+			if !ok || len(a) == 0 || len(w.Colours) > 0 && name == "mColorSlots_Data" {
+				continue
+			}
+			w.Colours = w.Colours[:0]
+			for _, x := range a {
+				w.Colours = append(w.Colours, bothColours(x))
+			}
+		}
 	case o.class == "BP_GamePhaseManager_C":
 		w.Phase = shortName(text("mCurrentGamePhase"))
 	case o.class == "BP_SchematicManager_C":
@@ -591,6 +610,14 @@ func (r *worldReader) object(o *objectHead, raw []byte, version, ue5 int) {
 			if at, ok := m["Translation"].([3]float64); ok {
 				t.Long = at[2]
 			}
+			t.Head = [4]float32{0, 0, 0, 1}
+			if turn, ok := m["Rotation"].([4]float32); ok {
+				t.Head = turn
+			}
+		}
+		if m, ok := v["mCustomizationData"].(map[string]any); ok {
+			swatch, _ := m["SwatchDesc"].(string)
+			t.Swatch, t.Paint = shortName(swatch), bothColours(m["OverrideColorData"])
 		}
 		if strings.HasPrefix(o.class, "Build_PowerLine") {
 			if p.i32() > 0 {
@@ -667,10 +694,13 @@ func (p *props) lightParts(kind, builtBy int) (out []thing) {
 			turn := [4]float32{float32(p.f64()), float32(p.f64()), float32(p.f64()), float32(p.f64())}
 			t := thing{Class: class, X: p.f64(), Y: p.f64(), Z: p.f64(), Turn: turn}
 			p.take(24)
-			for i := 0; i < 4; i++ {
+			t.Swatch = shortName(p.ref())
+			for i := 0; i < 3; i++ { // pattern, material, skin
 				p.ref()
 			}
-			p.take(32)
+			for i := range t.Paint {
+				t.Paint[i] = p.tint()
+			}
 			p.ref()
 			p.u8()
 			p.ref()
@@ -689,6 +719,20 @@ func (p *props) lightParts(kind, builtBy int) (out []thing) {
 		}
 	}
 	return out
+}
+
+// bothColours are the first and the second colour of a swatch.
+func bothColours(x any) (out [2]tint) {
+	m, _ := x.(map[string]any)
+	out[0], _ = m["PrimaryColor"].(tint)
+	out[1], _ = m["SecondaryColor"].(tint)
+	return out
+}
+
+func (p *props) tint() tint {
+	c := tint{float32(p.f32()), float32(p.f32()), float32(p.f32())}
+	p.f32()
+	return c
 }
 
 /* ---- properties ---- */
@@ -825,6 +869,14 @@ func (p *props) structure(kind string, size int) any {
 	case strings.HasPrefix(kind, "Vector") && size == 12:
 		return [3]float64{p.f32(), p.f32(), p.f32()}
 	}
+	switch {
+	case kind == "LinearColor" && size == 16:
+		return p.tint()
+	case kind == "Quat" && size == 32:
+		return [4]float32{float32(p.f64()), float32(p.f64()), float32(p.f64()), float32(p.f64())}
+	case kind == "Quat" && size == 16:
+		return [4]float32{float32(p.f32()), float32(p.f32()), float32(p.f32()), float32(p.f32())}
+	}
 	switch kind {
 	case "Guid", "LinearColor", "Color", "Rotator", "Quat", "Box", "IntPoint", "IntVector4", "DateTime", "TimerHandle", "InventoryItem", "FluidBox", "RailroadTrackPosition", "ClientIdentityInfo", "PlayerInfoHandle", "UniqueNetIdRepl":
 		return nil
@@ -864,7 +916,7 @@ func (p *props) array(t tagType) any {
 			v = p.str()
 		case "StructProperty":
 			switch inner {
-			case "MapMarker", "PrefabTextElementSaveData", "SplinePointData":
+			case "MapMarker", "PrefabTextElementSaveData", "SplinePointData", "FactoryCustomizationColorSlot":
 				v = p.list()
 			default:
 				return nil

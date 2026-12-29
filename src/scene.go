@@ -19,6 +19,7 @@ import (
 //
 // The answer: length of the head (uint32), the head as JSON, spaces up to a multiple of 4, then
 // sceneSize bytes for each piece: x, y, z and length in metres (float32), rotation (4 × int16).
+// After all of them there is one more byte for each, the number of its colours.
 
 const sceneSize = 24
 
@@ -33,7 +34,8 @@ type sceneGroup struct {
 type sceneHead struct {
 	Stamp  int64        `json:"stamp"`
 	Groups []sceneGroup `json:"groups"`
-	Phase  string       `json:"phase"` // of the Space Elevator, the station over it grows with them
+	Paints [][6]float64 `json:"paints"` // red, green and blue of the first and the second colour
+	Phase  string       `json:"phase"`  // of the Space Elevator, the station over it grows with them
 }
 
 type sceneCache struct {
@@ -132,9 +134,102 @@ func wireHeight(class string) float64 {
 }
 
 type piece struct {
-	at   vec
-	long float64
-	turn [4]float32
+	at    vec
+	long  float64
+	turn  [4]float32
+	paint uint8
+}
+
+// times is one rotation inside of another.
+func times(a, b [4]float32) [4]float32 {
+	return [4]float32{
+		a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
+		a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
+		a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3],
+		a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
+	}
+}
+
+// What the game has before anybody changes its colours: the first swatch, foundations and concrete.
+var firstColours = map[int][2]tint{
+	0:  {{0.95, 0.3, 0.067}, {0.114, 0.128, 0.258}},
+	16: {{0.114, 0.114, 0.114}, {0.95, 0.3, 0.067}},
+	18: {{1, 1, 1}, {0.95, 0.3, 0.067}},
+}
+
+// Metals are not among the swatches of a saved game.
+var metals = map[string]tint{
+	"PaintFinishDesc_Unpainted_C": {0.4, 0.42, 0.45}, "PaintFinishDesc_Chrome_C": {0.6, 0.6, 0.62}, "PaintFinishDesc_CarbonSteel_C": {0.1, 0.11, 0.12},
+	"PaintFinishDesc_Copper_C": {0.6, 0.24, 0.12}, "PaintFinishDesc_Caterium_C": {0.7, 0.42, 0.1},
+}
+
+const maxPaints = 100 // so many has the program for the graphics card, see models.js
+
+// painter gives a number to every pair of colours that something in the world has. The first one is that of new buildings.
+type painter struct {
+	colours [][2]tint
+	numbers map[[2]tint]uint8
+	list    [][6]float64
+}
+
+func newPainter(w *world) *painter {
+	p := &painter{numbers: map[[2]tint]uint8{}}
+	if w != nil {
+		p.colours = w.Colours
+	}
+	p.number(p.swatch(0))
+	return p
+}
+
+func (p *painter) swatch(n int) [2]tint {
+	if n >= 0 && n < len(p.colours) && p.colours[n] != ([2]tint{}) {
+		return p.colours[n]
+	}
+	if c, ok := firstColours[n]; ok {
+		return c
+	}
+	return firstColours[0]
+}
+
+func (p *painter) number(c [2]tint) uint8 {
+	if n, ok := p.numbers[c]; ok {
+		return n
+	}
+	if len(p.list) == maxPaints {
+		return 0
+	}
+	n := uint8(len(p.list))
+	row := [6]float64{}
+	for i := range row { // as the screen shows it
+		x := float64(c[i/3][i%3])
+		if !(x > 0) { // not a number is no colour either
+			x = 0
+		}
+		row[i] = math.Round(math.Pow(min(1, x), 1/2.2)*1000) / 1000
+	}
+	p.list = append(p.list, row)
+	p.numbers[c] = n
+	return n
+}
+
+func (p *painter) of(t *thing) uint8 {
+	if m, ok := metals[t.Swatch]; ok {
+		return p.number([2]tint{m, m})
+	}
+	switch t.Swatch {
+	case "SwatchDesc_Custom_C":
+		return p.number(t.Paint)
+	case "SwatchDesc_FoundationOverride_C":
+		return p.number(p.swatch(16))
+	case "SwatchDesc_Concrete_C":
+		return p.number(p.swatch(18))
+	}
+	if n, ok := strings.CutPrefix(t.Swatch, "SwatchDesc_Slot"); ok {
+		if i, err := strconv.Atoi(strings.TrimSuffix(n, "_C")); err == nil {
+			return p.number(p.swatch(i))
+		}
+	}
+	return 0
 }
 
 func packScene(w *world, stamp int64) []byte {
@@ -150,9 +245,10 @@ func packScene(w *world, stamp int64) []byte {
 			groups[k] = append(groups[k], p)
 		}
 	}
-	between := func(class string, a, b vec) {
+	paints := newPainter(w)
+	between := func(class string, a, b vec, paint uint8) {
 		if d := b.sub(a); d.finite() && d.length() > 0.01 && d.length() < 2000 {
-			put(class, true, false, piece{a, d.length(), towards(d)})
+			put(class, true, false, piece{a, d.length(), towards(d), paint})
 		}
 	}
 	if w != nil {
@@ -167,24 +263,36 @@ func packScene(w *world, stamp int64) []byte {
 			case strings.HasPrefix(t.Class, "Build_PowerLine"):
 				a, b := where[t.Ends[0]], where[t.Ends[1]]
 				if a != nil && b != nil {
-					between(t.Class, place(a).add(vec{0, 0, wireHeight(a.Class)}), place(b).add(vec{0, 0, wireHeight(b.Class)}))
+					between(t.Class, place(a).add(vec{0, 0, wireHeight(a.Class)}), place(b).add(vec{0, 0, wireHeight(b.Class)}), 0)
 				}
 			case len(t.Line) >= 6:
 				var last vec
 				for n := 0; n+2 < len(t.Line); n += 3 {
 					p := place(t).add(rotate(t.Turn, vec{float64(t.Line[n]), float64(t.Line[n+1]), float64(t.Line[n+2])}))
 					if n > 0 {
-						between(t.Class, last, p)
+						between(t.Class, last, p, paints.of(t))
 					}
 					last = p
 				}
 			default:
-				put(t.Class, false, false, piece{place(t), t.Long / 100, t.Turn})
+				p := piece{place(t), t.Long / 100, t.Turn, paints.of(t)}
+				put(t.Class, false, false, p)
+				if strings.HasPrefix(t.Class, "Build_ConveyorLift") && t.Long != 0 { // its heads, whichever is lower
+					end := piece{p.at.add(rotate(t.Turn, vec{0, 0, p.long})), 0, times(t.Turn, t.Head), p.paint}
+					start, stop := "_Bottom", "_Top"
+					if t.Long < 0 {
+						start, stop = "_TopStart", "_BottomEnd"
+					}
+					p.long = 0
+					name := strings.TrimSuffix(t.Class, "_C")
+					put(name+start, false, false, p)
+					put(name+stop, false, false, end)
+				}
 			}
 		}
 		for i := range w.Light {
 			t := &w.Light[i]
-			put(t.Class, false, true, piece{place(t), t.Long / 100, t.Turn})
+			put(t.Class, false, true, piece{place(t), t.Long / 100, t.Turn, paints.of(t)})
 		}
 	}
 	keys := make([]key, 0, len(groups))
@@ -202,7 +310,7 @@ func packScene(w *world, stamp int64) []byte {
 		}
 		return !keys[i].light && keys[j].light
 	})
-	head := sceneHead{Stamp: stamp, Groups: []sceneGroup{}}
+	head := sceneHead{Stamp: stamp, Groups: []sceneGroup{}, Paints: paints.list}
 	if w != nil {
 		head.Phase = w.Phase
 	}
@@ -217,7 +325,7 @@ func packScene(w *world, stamp int64) []byte {
 	for len(j)%4 != 0 {
 		j = append(j, ' ')
 	}
-	out := make([]byte, 0, 4+len(j)+total*sceneSize)
+	out := make([]byte, 0, 4+len(j)+total*(sceneSize+1))
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(j)))
 	out = append(out, j...)
 	for _, k := range keys {
@@ -228,6 +336,11 @@ func packScene(w *world, stamp int64) []byte {
 			for _, n := range p.turn {
 				out = binary.LittleEndian.AppendUint16(out, uint16(int16(math.Round(max(-1, min(1, float64(n)))*32767))))
 			}
+		}
+	}
+	for _, k := range keys {
+		for _, p := range groups[k] {
+			out = append(out, p.paint)
 		}
 	}
 	return out

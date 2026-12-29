@@ -1,5 +1,18 @@
 # Changes
 
+## 1.9.1 (2026-12-29)
+
+* Buildings on the 3D map have the colours that they have in the game: those of the factory, own colours, metals and the grey of foundations.
+  They come from the saved game
+* Miners, containers, stations, refineries and other machines were white and grey where the game has its paint
+* Machines without own shades of dirt no longer have dark stripes that belong to something else
+* The station above the Space Elevator is at the end of its rope and not near the ground
+
+For the following run `build.ps1` again and upload the new package of FactoryAdmin Live. It does not read the landscape again:
+
+* Conveyor lifts have both of their heads, only the part between them was drawn
+* Constructors, assemblers and other machines keep their own coarse shape in the distance instead of a box with a picture
+
 ## 1.9.0 (2026-12-29)
 
 * Accounts of one person can be joined into one player. Who links Steam with Epic is reported by the game under another account and looked

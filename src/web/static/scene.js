@@ -34,18 +34,19 @@ const VERTEX = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q; layout(location=4) in uint num;
 uniform mat4 view; uniform vec3 eye, size, off; uniform int along; uniform float whole, grow; uniform int base;
-out vec3 vn, vp, vu; out vec3 vs, vl; flat out int id;
+uniform bool toned; uniform vec3 tones[3], paints[200];
+out vec3 vn, vp, vu; out vec3 vs, vl; flat out int id; flat out vec3 dye;
 vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
 void main() {
   float len = at.w == 0.0 ? whole : at.w; vec3 s = size, l = p * size + off;
   if (along == 1) { l.x = (p.x + 0.5) * len; s.x = abs(len); } else if (along == 2) { l.z = p.z * len; s.z = abs(len); }
   l += sign(p - vec3(0, 0, 0.5)) * grow;
   vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
-  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; vl = l; id = base < 0 ? int(num) : base + gl_InstanceID; gl_Position = view * vec4(w, 1);
+  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; vl = l; id = base < 0 ? int(num & 16777215u) : base + gl_InstanceID; int k = int(num >> 24u) * 2; dye = toned ? tones[0] + tones[1] * paints[k] + tones[2] * paints[k + 1] : vec3(-1); gl_Position = view * vec4(w, 1);
 }`;
 const FRAGMENT = `#version 300 es
 precision highp float; precision highp int;
-in vec3 vn, vp, vu, vs, vl; flat in int id;
+in vec3 vn, vp, vu, vs, vl; flat in int id; flat in vec3 dye;
 uniform vec3 colour; uniform float edges, alpha; uniform int mode, plan;
 ${LIGHT}
 out vec4 frag;
@@ -54,7 +55,7 @@ void main() {
   if (mode == 1) { frag = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0; return; }
   if (mode == 2) { frag = vec4(colour, alpha); return; }
   if (mode == 3) { frag = vec4(1); return; }
-  vec3 n = normalize(vn), c = colour; float far = length(vp), blur = 0.02 + far * 0.0018, gloss = 0.25;
+  vec3 n = normalize(vn), c = dye.x < 0.0 ? colour : dye * 0.85 + colour * 0.15; float far = length(vp), blur = 0.02 + far * 0.0018, gloss = 0.25;
   vec3 g = vp + eye; c *= 0.95 + 0.1 * noise(g.xy * 0.35 + g.z) ;
   vec3 side = abs(vu) * 2.0;
   if (plan == 1 && side.z > 0.999) { // plates of a floor
@@ -198,7 +199,9 @@ function startGL() {
   if (G3.block) sendBlock();
   return true;
 }
-function sendBlock() { const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, G3.still); gl.bufferData(gl.ARRAY_BUFFER, G3.block, gl.STATIC_DRAW); }
+function sendBlock() { const gl = G3.gl; gl.bindBuffer(gl.ARRAY_BUFFER, G3.still); gl.bufferData(gl.ARRAY_BUFFER, G3.block, gl.STATIC_DRAW);
+  for (const {p, u} of [G3.parts, G3.solid]) { gl.useProgram(p); gl.uniform3fv(u['paints[0]'], G3.dyes); }
+}
 
 async function loadScene() {
   if (G3.loading || !M.data || G3.stamp === M.data.stamp) return;
@@ -208,8 +211,8 @@ async function loadScene() {
     if (r.status === 204) return;
     if (!r.ok) throw new Error(t('d3_fail'));
     const b = await r.arrayBuffer(), size = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, size)));
-    G3.block = new Uint8Array(b, 4 + size); G3.values = new Float32Array(b, 4 + size); G3.stamp = head.stamp; G3.phase = head.phase; G3.pick = null;
-    let from = 0; G3.groups = head.groups.map((g) => { const o = {cls: g.c, kind: g.k, plan: g.l ? (/Conveyor/.test(g.c) ? 3 : 0) : g.k === 'floor' ? 1 : g.k === 'wall' ? 2 : 0, count: g.n, from, shape: shapeOf(g.c, g.l), way: !!g.l}; from += g.n; return o; }); G3.count = from;
+    const many = head.groups.reduce((n, g) => n + g.n, 0); G3.block = new Uint8Array(b, 4 + size, many * 24); G3.values = new Float32Array(b, 4 + size, many * 6); G3.paint = new Uint8Array(b, 4 + size + many * 24); G3.dyes = new Float32Array(head.paints.flat()); G3.stamp = head.stamp; G3.phase = head.phase; G3.pick = null;
+    let from = 0; G3.groups = head.groups.map((g) => { const head = /_(Top|Bottom)(Start|End)?$/.test(g.c), o = {cls: head ? g.c.replace(/_[A-Za-z]+$/, '_C') : g.c, look: g.c, head, kind: g.k, plan: g.l ? (/Conveyor/.test(g.c) ? 3 : 0) : g.k === 'floor' ? 1 : g.k === 'wall' ? 2 : 0, count: g.n, from, shape: shapeOf(g.c, g.l), way: !!g.l}; from += g.n; return o; }); G3.count = from;
     findGround(); if (!G3.placed) placeCamera();
     if (G3.gl) sendBlock();
   } finally { G3.loading = false; ask3D(); }
@@ -332,11 +335,11 @@ function drawParts(mode) {
   giveLight(G3.parts); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
   const lively = [...G3.moving.values()], hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
   const draw = (shape, from, count, base, plan, stride = 24, tone = null) => {
-    gl.uniform1i(u.plan, plan || 0);
+    gl.uniform1i(u.plan, plan || 0); gl.uniform1i(u.toned, tone ? 1 : 0); if (tone) gl.uniform3fv(u['tones[0]'], tone);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, from * stride); gl.vertexAttribPointer(3, 4, gl.SHORT, true, stride, from * stride + 16); if (stride === 28) gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, stride, from * stride + 24);
     gl.uniform1i(u.along, shape.along); gl.uniform1f(u.whole, shape.whole || 1); gl.uniform1i(u.base, base);
     for (const s of shape.pieces) {
-      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode === 0) { const c = s[8] || (s[8] = rgb(s[7])); gl.uniform3fv(u.colour, tone ? tone.map((v, i) => v * 0.85 + c[i] * 0.15) : c); } gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
+      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode === 0) { const c = s[8] || (s[8] = rgb(s[7])); gl.uniform3fv(u.colour, c); } gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
       gl.drawArraysInstanced(gl.TRIANGLES, ...G3.forms[s[0]], count);
     }
   };

@@ -84,6 +84,7 @@ function makeShape(c) {
   if (MACHINES[c]) return {pieces: MACHINES[c], along: 0};
   const n = c.replace(/^Build_/, ''), paint = colourOf(n);
   const size = /_?(\d+)x(\d+|Half)(?:x(\d+|Half))?(?!\d)/.exec(n), m = (v) => v === 'Half' ? 0.5 : Number(v);
+  if (/^ConveyorLift.*_(Top|Bottom)/.test(n)) return {pieces: [[BOX, 0, 0, -0.9, 2.2, 2.1, 2, P.belt]], along: 0};
   if (/^ConveyorLift/.test(n)) return {pieces: [[BOX, 0, 0, 0, 1.9, 1.9, 1, P.belt], [BOX, -1, 0, 0, 0.3, 2.1, 1, P.orange]], along: 2};
   if (/Vertical_(\d+)m/.test(n)) return {pieces: [[BOX, 0, 0, 0, 0.5, 0.5, Number(/Vertical_(\d+)m/.exec(n)[1]), paint]], along: 0};
   if (/Beam/.test(n) && !/^SS_|Emissive|Ramp|SideMount/.test(n)) { const w = size ? Math.min(4, m(size[2])) : 1; return {pieces: [[BOX, 0, 0, -w / 2, 1, w, w, paint]], along: 1, whole: 4}; }
