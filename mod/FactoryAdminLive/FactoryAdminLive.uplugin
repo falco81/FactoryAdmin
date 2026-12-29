@@ -12,9 +12,8 @@
 	"CreatedBy": "falco81",
 	"DocsURL": "https://github.com/falco81/FactoryAdmin",
 	"SupportURL": "https://github.com/falco81/FactoryAdmin/issues",
-	"CanContainContent": false,
+	"CanContainContent": true,
 	"Installed": false,
-	"BuiltInInitialFeatureState": "Active",
 	"Modules": [
 		{
 			"Name": "FactoryAdminLive",
