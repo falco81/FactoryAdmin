@@ -87,7 +87,7 @@ if ($CheckOnly) { Write-Host 'Everything is there.' -ForegroundColor Green; exit
 New-Item -ItemType Directory -Force $Folder, $Result | Out-Null
 if (-not (Test-Path $Uproject)) {
     Say "Downloading the modding project $SmlTag"
-    if (Invoke-Program git @('clone', '-c', 'core.longpaths=true', '--depth', '1', '--branch', $SmlTag, 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git', $Project)) { Stop-Build 'The modding project could not be downloaded.' }
+    if (Invoke-Program git @('-c', 'advice.detachedHead=false', 'clone', '-c', 'core.longpaths=true', '--quiet', '--depth', '1', '--branch', $SmlTag, 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git', $Project)) { Stop-Build 'The modding project could not be downloaded.' }
 }
 Say 'Downloading the newest source of the mod'
 if (Test-Path "$Source\.git") { $failed = Invoke-Program git @('-C', $Source, 'pull', '--ff-only') }
@@ -121,7 +121,8 @@ $modLog = "$Result\2-mod.log"
 $zip = "$Project\Saved\ArchivedPlugins\$Mod\$Mod-LinuxServer.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Say 'Building the mod for the Linux server'
-$arguments = @("-ScriptsForProject=$Uproject", 'PackagePlugin', "-project=$Uproject", '-clientconfig=Shipping', '-serverconfig=Shipping', '-utf8output', "-DLCName=$Mod", '-build', '-server', '-serverplatform=Linux', '-noclient', '-nocompileeditor', '-installed')
+# The game for Windows is not needed, and its files would have paths over 260 characters in a longer folder.
+$arguments = @("-ScriptsForProject=$Uproject", 'PackagePlugin', "-project=$Uproject", '-clientconfig=Shipping', '-serverconfig=Shipping', '-utf8output', "-DLCName=$Mod", '-build', '-server', '-serverplatform=Linux', '-noclient', '-skipbuildclient', '-nocompileeditor', '-installed')
 if (Invoke-Program "$engine\Engine\Build\BatchFiles\RunUAT.bat" $arguments $modLog) { Stop-Build "The mod was not built. Send $modLog" }
 if (-not (Test-Path $zip)) { Stop-Build "The build ended without the file $zip. Send $modLog" }
 
