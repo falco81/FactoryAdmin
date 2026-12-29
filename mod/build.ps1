@@ -294,7 +294,12 @@ if (-not $gameFolder) {
             $new = "$Folder\icons.new"
             if (Test-Path $new) { Remove-Item -Recurse -Force $new }
             $failed = Invoke-Program $dotnet @('build', "$tool\pictures.csproj", '-c', 'Release', '-o', "$Folder\pictures", '--artifacts-path', "$Folder\pictures\build", '--source', 'https://api.nuget.org/v3/index.json') $iconLog
-            if (-not $failed) { $failed = Invoke-Program $dotnet @("$Folder\pictures\pictures.dll", $gameFolder, "$Project\Content", $new) $iconLog }
+            if (-not $failed) { $failed = Invoke-Program $dotnet @("$Folder\pictures\pictures.dll", $gameFolder, "$Project\Content", $new, $engine) $iconLog }
+            if ($failed) {
+                # What the files of the game look like helps to find out why.
+                Copy-Item "$gameFolder\CommunityResources\FactoryGame.usmap", "$gameFolder\CommunityResources\CustomVersions.json" $Result
+                $noPictures = "Send $iconLog and $Result\FactoryGame.usmap"
+            }
             if (-not $failed -and (Test-Path "$new\icons.json")) {
                 Set-Content -Encoding ASCII "$new\pictures.done" $key
                 if (Test-Path $icons) { Remove-Item -Recurse -Force $icons }
