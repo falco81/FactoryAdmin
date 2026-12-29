@@ -2,50 +2,133 @@
 /* The factory in 3D. The server sends one block of numbers per saved game, the graphics card of the browser does the rest.
    The axes are those of the game: X east, Y south, Z up, here in metres. */
 
-const G3 = {on: false, cv: null, over: null, gl: null, groups: [], stamp: -1, loading: false, eye: [0, 0, 0], at: [0, 0, 0], yaw: -1.1, pitch: 0.65, far: 260, ground: 0, keys: new Set(), pick: null, follow: null, moving: new Map(), asked: 0, last: 0, placed: false};
+const G3 = {on: false, cv: null, over: null, gl: null, groups: [], stamp: -1, loading: false, eye: [0, 0, 0], at: [0, 0, 0], yaw: -1.1, pitch: 0.65, far: 260, ground: 0, keys: new Set(), pick: null, follow: null, moving: new Map(), land: null, landStamp: 0, asked: 0, last: 0, placed: false};
 try { G3.on = localStorage.getItem('map-3d') === '1'; } catch (e) { /* optional */ }
 
+/** Light, sky and shadows are the same for everything that is drawn. */
+const LIGHT = `
+uniform vec3 eye; uniform float fog; uniform mat4 sunView; uniform bool shaded; uniform highp sampler2DShadow shade;
+const vec3 SUN = normalize(vec3(-0.5, -0.62, 0.72));
+vec3 heaven(vec3 d) {
+  float up = clamp(d.z, 0.0, 1.0), s = max(dot(d, SUN), 0.0);
+  vec3 c = mix(vec3(0.76, 0.83, 0.85), vec3(0.26, 0.47, 0.72), pow(up, 0.55));
+  return c + vec3(1.0, 0.78, 0.5) * (0.28 * pow(s, 10.0) + 0.5 * pow(s, 300.0));
+}
+float lit(vec3 w, vec3 n) {
+  if (!shaded) return 1.0;
+  vec4 p = sunView * vec4(w + n * 0.35, 1); vec3 q = p.xyz * 0.5 + 0.5; float e = max(abs(p.x), abs(p.y)); if (e > 1.0 || q.z > 1.0) return 1.0;
+  float o = 0.0; vec2 t = 1.0 / vec2(textureSize(shade, 0));
+  for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) o += texture(shade, vec3(q.xy + (vec2(x, y) - 0.5) * 1.5 * t, q.z - 0.0009));
+  return mix(o * 0.25, 1.0, smoothstep(0.85, 1.0, e));
+}
+vec3 shine(vec3 c, vec3 n, vec3 w, float gloss) {
+  float sun = max(dot(n, SUN), 0.0); if (sun > 0.0) sun *= lit(w, n);
+  vec3 to = normalize(-w); float spot = pow(max(dot(n, normalize(to + SUN)), 0.0), 40.0) * gloss * sun;
+  return c * (mix(vec3(0.33, 0.32, 0.31), vec3(0.52, 0.6, 0.68), n.z * 0.5 + 0.5) + vec3(0.78, 0.7, 0.58) * sun) + spot * vec3(1.0, 0.93, 0.8);
+}
+vec3 haze(vec3 c, vec3 w) { float l = length(w); vec3 d = w / max(l, 0.001); return mix(heaven(vec3(d.xy, max(d.z, 0.02))), c, exp(-l * fog)); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1, 0), vec2(127.1, 311.7)), dot(i + vec2(0, 1), vec2(127.1, 311.7)), dot(i + 1.0, vec2(127.1, 311.7)))) * 43758.5453); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
+`;
 const VERTEX = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 at; layout(location=3) in vec4 q;
 uniform mat4 view; uniform vec3 eye, size, off; uniform int along; uniform float whole, grow; uniform int base;
-out vec3 vn, vp, vu; out vec3 vs; flat out int id;
+out vec3 vn, vp, vu; out vec3 vs, vl; flat out int id;
 vec3 turn(vec4 r, vec3 v) { vec3 t = 2.0 * cross(r.xyz, v); return v + r.w * t + cross(r.xyz, t); }
 void main() {
   float len = at.w == 0.0 ? whole : at.w; vec3 s = size, l = p * size + off;
   if (along == 1) { l.x = (p.x + 0.5) * len; s.x = abs(len); } else if (along == 2) { l.z = p.z * len; s.z = abs(len); }
   l += sign(p - vec3(0, 0, 0.5)) * grow;
   vec4 r = normalize(q); vec3 w = turn(r, l) + (at.xyz - eye);
-  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; id = base + gl_InstanceID; gl_Position = view * vec4(w, 1);
+  vn = turn(r, n); vp = w; vu = p - vec3(0, 0, 0.5); vs = s; vl = l; id = base + gl_InstanceID; gl_Position = view * vec4(w, 1);
 }`;
 const FRAGMENT = `#version 300 es
 precision highp float; precision highp int;
-in vec3 vn, vp, vu, vs; flat in int id;
-uniform vec3 colour, sky; uniform float fog, edges, alpha; uniform int mode;
+in vec3 vn, vp, vu, vs, vl; flat in int id;
+uniform vec3 colour; uniform float edges, alpha; uniform int mode, plan;
+${LIGHT}
 out vec4 frag;
+float line(float x, float every, float wide, float blur) { float a = abs(fract(x / every + 0.5) - 0.5) * every; return (1.0 - smoothstep(wide, wide + blur, a)) * clamp(1.6 - blur * 5.0 / every, 0.0, 1.0); }
 void main() {
   if (mode == 1) { frag = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0; return; }
   if (mode == 2) { frag = vec4(colour, alpha); return; }
-  vec3 n = normalize(vn); float sun = max(0.0, dot(n, normalize(vec3(-0.45, -0.6, 0.85))));
-  vec3 c = colour * (0.56 + 0.12 * n.z + 0.42 * sun);
+  if (mode == 3) { frag = vec4(1); return; }
+  vec3 n = normalize(vn), c = colour; float far = length(vp), blur = 0.02 + far * 0.0018, gloss = 0.25;
+  vec3 g = vp + eye; c *= 0.95 + 0.1 * noise(g.xy * 0.35 + g.z) ;
+  vec3 side = abs(vu) * 2.0;
+  if (plan == 1 && side.z > 0.999) { // plates of a floor
+    float b = max(line(vl.x + 4.0, 4.0, 0.03, blur), line(vl.y + 4.0, 4.0, 0.03, blur)), rim = max(line(vl.x + 4.0, 8.0, 0.16, blur), line(vl.y + 4.0, 8.0, 0.16, blur));
+    c *= 1.0 - 0.2 * b; c = mix(c, c * 0.66, rim * 0.8); c *= 0.97 + 0.06 * noise(g.xy * 3.0) * clamp(1.3 - far * 0.01, 0.0, 1.0); gloss = 0.12;
+  } else if (plan == 1) c *= 0.82;
+  else if (plan == 2) { c *= 1.0 - 0.18 * line(vl.z, 1.0, 0.03, blur) - 0.1 * line(vl.y + 4.0, 2.0, 0.03, blur); }
+  else if (plan == 3 && side.z > 0.999) { c = mix(c, c * 1.5, line(g.x + g.y, 1.0, 0.06, blur)); }
   if (edges > 0.5) { // darker rims make single parts visible
-    vec3 d = (0.5 - abs(vu)) * vs; float a = min(d.x, min(d.y, d.z)), b = max(d.x, max(d.y, d.z)), m = d.x + d.y + d.z - a - b, w = length(vp) * 0.0016;
-    c *= 1.0 - 0.38 * (1.0 - smoothstep(0.03, 0.05 + w, m)) * clamp(1.4 - w * 1.2, 0.0, 1.0) * step(0.3, b);
+    vec3 d = (0.5 - abs(vu)) * vs; float a = min(d.x, min(d.y, d.z)), b = max(d.x, max(d.y, d.z)), m = d.x + d.y + d.z - a - b, w = far * 0.0014;
+    c *= 1.0 - 0.3 * (1.0 - smoothstep(0.03, 0.06 + w, m)) * clamp(1.4 - w * 1.2, 0.0, 1.0) * step(0.3, b);
   }
-  frag = vec4(mix(sky, c, exp(-length(vp) * fog)), 1);
+  frag = vec4(haze(shine(c, n, vp, gloss), vp), 1);
 }`;
+const SKY_V = `#version 300 es
+precision highp float; layout(location=0) in vec2 p; uniform vec3 front, right, up; uniform vec2 wide; out vec3 d;
+void main() { vec2 q = p * 2.0 - 1.0; d = front + right * q.x * wide.x + up * q.y * wide.y; gl_Position = vec4(q, 0.9999999, 1); }`;
+const SKY_F = `#version 300 es
+precision highp float; in vec3 d; out vec4 frag;
+${LIGHT}
+void main() { vec3 v = normalize(d); vec3 c = heaven(v);
+  if (v.z > 0.02) { vec2 q = v.xy / (v.z + 0.12) * 1.6; float k = noise(q) * 0.5 + noise(q * 2.3 + 7.0) * 0.3 + noise(q * 5.1) * 0.2; c = mix(c, vec3(0.97, 0.97, 0.95), smoothstep(0.52, 0.85, k) * 0.55 * smoothstep(0.02, 0.25, v.z)); }
+  c = mix(c, vec3(1.0, 0.96, 0.86), smoothstep(0.9996, 0.9998, dot(v, SUN))); frag = vec4(c, 1); }`;
 const GROUND_V = `#version 300 es
 precision highp float; layout(location=0) in vec2 p; uniform mat4 view; uniform vec3 eye; uniform vec4 box; uniform float height; out vec3 w; out vec2 uv;
-void main() { uv = p; w = vec3(mix(box.xy, box.zw, p), height) - eye; gl_Position = view * vec4(w, 1); }`;
+void main() { vec2 g = mix(box.xy - 12000.0, box.zw + 12000.0, p); uv = (g - box.xy) / (box.zw - box.xy); w = vec3(g, height) - eye; gl_Position = view * vec4(w, 1); }`;
 const GROUND_F = `#version 300 es
-precision highp float; in vec3 w; in vec2 uv; uniform vec3 eye, sky; uniform float fog; uniform sampler2D picture; uniform bool there; out vec4 frag;
+precision highp float; precision highp int; precision highp isampler2D; in vec3 w; in vec2 uv; uniform sampler2D picture; uniform bool there, known, lines; uniform isampler2D land; uniform vec4 field; out vec4 frag;
+${LIGHT}
 float grid(vec2 g, float step) { vec2 a = abs(fract(g / step - 0.5) - 0.5) * step, d = fwidth(g); vec2 l = 1.0 - smoothstep(d * 0.5, d * 1.6, a); return max(l.x, l.y) * clamp(1.0 - max(d.x, d.y) * 4.0 / step, 0.0, 1.0); }
 void main() {
-  vec2 g = w.xy + eye.xy; vec3 c = there ? texture(picture, uv).rgb * 0.8 : vec3(0.17, 0.215, 0.2);
-  float l = max(grid(g, 8.0) * 0.35, max(grid(g, 100.0) * 0.7, grid(g, 1000.0))); c = mix(c, vec3(0.62, 0.7, 0.68), l * 0.45);
-  frag = vec4(mix(sky, c, exp(-length(w) * fog)), 1);
+  vec2 g = w.xy + eye.xy; float l = max(grid(g, 8.0) * 0.35, max(grid(g, 100.0) * 0.7, grid(g, 1000.0)));
+  if (known) { ivec2 i = ivec2(floor((g - field.xy) / field.z)); int s = int(field.w); if (i.x >= 0 && i.y >= 0 && i.x < s - 1 && i.y < s - 1) { // hidden only where the land is lower, or holes would show the sky
+    ivec4 h = ivec4(texelFetch(land, i, 0).r, texelFetch(land, i + 1, 0).r, texelFetch(land, i + ivec2(1, 0), 0).r, texelFetch(land, i + ivec2(0, 1), 0).r); int low = min(min(h.x, h.y), min(h.z, h.w)); if (low > -32768 && float(low) * 0.1 < w.z + eye.z + 0.5) discard; } }
+  bool inside = there && all(lessThan(abs(uv - 0.5), vec2(0.5))); vec3 pic = texture(picture, uv).rgb * 0.85; vec3 c = inside ? pic : mix(vec3(0.33, 0.36, 0.25), vec3(0.42, 0.4, 0.29), noise(g * 0.013) * 0.6 + noise(g * 0.11) * 0.4) * (0.92 + 0.12 * noise(g * 0.9));
+  if (lines) c = mix(c, vec3(0.75, 0.78, 0.7), l * 0.3);
+  frag = vec4(haze(shine(c, vec3(0, 0, 1), w, 0.0), w), 1);
 }`;
-const SKY = [0.60, 0.71, 0.77];
+/** The measured land: one square net for each piece, coarser when it is far. Its rim hangs down, so no gaps are seen. */
+const LAND_V = `#version 300 es
+precision highp float; precision highp int; precision highp isampler2D;
+layout(location=0) in vec2 p; layout(location=1) in vec3 at;
+uniform mat4 view; uniform vec3 eye; uniform isampler2D land, water; uniform vec4 field; uniform bool wet; uniform int cells;
+out vec3 w, n; out float none, deep;
+int high(ivec2 i) { return texelFetch(land, clamp(i, ivec2(0), ivec2(int(field.w) - 1)), 0).r; }
+void main() {
+  int step = int(at.z); vec2 q = clamp(p, 0.0, float(cells)); ivec2 i = ivec2(at.xy) + ivec2(q) * (int(PIECE) / cells); i = min(i, ivec2(int(field.w) - 1));
+  int a = high(i), b = texelFetch(water, i, 0).r; none = a == -32768 || wet && b == -32768 ? 1.0 : 0.0; deep = wet ? float(b - a) * 0.1 : 0.0;
+  float z = float(wet ? b : a) * 0.1; if (wet && b != -32768 && a == -32768) { none = 0.0; deep = 50.0; }
+  if (none > 0.5) z = field.z == 0.0 ? 0.0 : eye.z - 500.0;
+  int k = max(1, step); int x0 = high(i - ivec2(k, 0)), x1 = high(i + ivec2(k, 0)), y0 = high(i - ivec2(0, k)), y1 = high(i + ivec2(0, k)); if (x0 == -32768) x0 = a; if (x1 == -32768) x1 = a; if (y0 == -32768) y0 = a; if (y1 == -32768) y1 = a;
+  n = wet ? vec3(0, 0, 1) : normalize(vec3(float(x0 - x1) * 0.1, float(y0 - y1) * 0.1, float(2 * k) * field.z));
+  if (!wet && q != p) z -= 4.0 + float(step) * 3.0;
+  w = vec3(field.xy + vec2(i) * field.z, z) - eye; gl_Position = view * vec4(w, 1);
+}`;
+const LAND_F = `#version 300 es
+precision highp float; in vec3 w, n; in float none, deep; uniform bool wet, there, plain; uniform sampler2D picture; uniform vec4 box; out vec4 frag;
+${LIGHT}
+void main() {
+  if (none > 0.001) discard;
+  if (plain) { frag = vec4(0); return; }
+  vec2 g = w.xy + eye.xy; vec3 m = normalize(n); float far = length(w);
+  if (wet) {
+    if (deep <= 0.0) discard;
+    vec2 r = vec2(noise(g * 0.5) - 0.5, noise(g * 0.5 + 40.0) - 0.5) * 0.12 * clamp(1.2 - far * 0.002, 0.0, 1.0); vec3 k = normalize(vec3(r, 1)), to = normalize(-w); float f = 0.06 + 0.7 * pow(1.0 - max(dot(k, to), 0.0), 4.0);
+    vec3 c = mix(vec3(0.16, 0.5, 0.52), vec3(0.04, 0.2, 0.32), 1.0 - exp(-deep * 0.12)) * (0.55 + 0.45 * lit(w, vec3(0, 0, 1))), up = reflect(-to, k); up.z = abs(up.z);
+    c = mix(c, heaven(up), f) + pow(max(dot(k, normalize(to + SUN)), 0.0), 220.0) * vec3(1.0, 0.9, 0.7) * 0.7;
+    frag = vec4(haze(c, w), mix(0.45, 0.93, 1.0 - exp(-deep * 0.35))); return;
+  }
+  float a = noise(g * 0.016), b = noise(g * 0.13), d = noise(g * 1.1) * clamp(1.3 - far * 0.004, 0.0, 1.0), z = w.z + eye.z;
+  vec3 grass = mix(vec3(0.29, 0.35, 0.18), vec3(0.45, 0.43, 0.25), smoothstep(0.25, 0.8, a * 0.65 + b * 0.35)), sand = mix(vec3(0.66, 0.55, 0.38), vec3(0.58, 0.47, 0.33), b), rock = mix(vec3(0.42, 0.38, 0.34), vec3(0.55, 0.49, 0.42), noise(vec2(z * 0.35, (g.x + g.y) * 0.05)));
+  vec3 c = mix(grass, sand, smoothstep(0.62, 0.8, noise(g * 0.0035 + 3.0) * 0.8 + a * 0.2)); c = mix(rock, c, smoothstep(0.62, 0.82, m.z + (b - 0.5) * 0.12)); c *= 0.86 + 0.22 * d + 0.08 * b;
+  if (there) c = mix(c, texture(picture, (g - box.xy) / (box.zw - box.xy)).rgb * 0.95, 0.85);
+  frag = vec4(haze(shine(c, m, w, 0.0), w), 1);
+}`;
 
 const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -82,13 +165,16 @@ function startGL() {
     for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
     return {p, u};
   };
-  G3.gl = gl; G3.parts = program(VERTEX, FRAGMENT); G3.floor = program(GROUND_V, GROUND_F);
+  G3.gl = gl; G3.parts = program(VERTEX, FRAGMENT); G3.floor = program(GROUND_V, GROUND_F); G3.sky = program(SKY_V, SKY_F); G3.field = program(LAND_V.replace('PIECE', LAND.piece), LAND_F);
   const [corners, forms] = makeForms(); G3.forms = forms; G3.vao = gl.createVertexArray(); gl.bindVertexArray(G3.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
   for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
   for (const i of [2, 3]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   G3.floorVao = gl.createVertexArray(); gl.bindVertexArray(G3.floorVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null;
+  G3.still = gl.createBuffer(); G3.lively = gl.createBuffer(); G3.picture = null; G3.target = null; G3.shade = null; G3.heights = null; startLand(gl);
+  // different kinds of samplers may never share a place, not even when they are not used
+  for (const o of [G3.parts, G3.floor, G3.sky, G3.field]) { gl.useProgram(o.p); [['picture', 0], ['shade', 1], ['land', 2], ['water', 3]].forEach(([n, i]) => o.u[n] && gl.uniform1i(o.u[n], i)); }
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
   gl.enable(gl.DEPTH_TEST);
   if (G3.block) sendBlock();
   return true;
@@ -104,7 +190,7 @@ async function loadScene() {
     if (!r.ok) throw new Error(t('d3_fail'));
     const b = await r.arrayBuffer(), size = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, size)));
     G3.block = new Uint8Array(b, 4 + size); G3.values = new Float32Array(b, 4 + size); G3.stamp = head.stamp; G3.pick = null;
-    let from = 0; G3.groups = head.groups.map((g) => { const o = {cls: g.c, kind: g.k, count: g.n, from, shape: shapeOf(g.c, g.l), way: !!g.l}; from += g.n; return o; }); G3.count = from;
+    let from = 0; G3.groups = head.groups.map((g) => { const o = {cls: g.c, kind: g.k, plan: g.l ? (/Conveyor/.test(g.c) ? 3 : 0) : g.k === 'floor' ? 1 : g.k === 'wall' ? 2 : 0, count: g.n, from, shape: shapeOf(g.c, g.l), way: !!g.l}; from += g.n; return o; }); G3.count = from;
     findGround(); if (!G3.placed) placeCamera();
     if (G3.gl) sendBlock();
   } finally { G3.loading = false; ask3D(); }
@@ -130,6 +216,7 @@ function camera() {
   const W = G3.cv.width, H = G3.cv.height, cp = Math.cos(G3.pitch), front = [Math.cos(G3.yaw) * cp, Math.sin(G3.yaw) * cp, -Math.sin(G3.pitch)];
   const right = [-Math.sin(G3.yaw), Math.cos(G3.yaw), 0], up = cross3(front, right); // the axes of the game are left-handed
   G3.eye = sub3(G3.at, front.map((x) => x * G3.far));
+  const land = landShown() ? landHeight(G3.eye[0], G3.eye[1]) : null; if (land !== null && G3.eye[2] < land + 1.5 && G3.at[2] > land - 3) G3.eye[2] = land + 1.5; // not under the ground
   const f = 1 / Math.tan(0.42), a = H / W, near = Math.max(0.2, G3.far * 0.02), end = 16000;
   const r = right.map((x) => x * f * a), u = up.map((x) => x * f), A = (end + near) / (end - near), B = -2 * end * near / (end - near);
   G3.front = front; G3.right = right; G3.up = up;
@@ -149,7 +236,7 @@ const ask3D = () => { if (G3.on && G3.gl && !G3.asked) G3.asked = requestAnimati
 function movingThings(now) {
   const list = mapThings().filter((o) => o.live || o.client), seen = new Set(); let glide = false;
   for (const o of list) {
-    const key = o.client ? 'p' + (o.client.key || o.client.id || o.client.name) : o.kind + (o.raw.ID || o.raw.Name || o.n), to = [o.x / 100, o.y / 100, (o.z || 0) / 100, (o.r || 0) * Math.PI / 180]; seen.add(key);
+    const key = o.client ? playerKey(o.client) : o.kind + (o.raw.ID || o.raw.Name || o.n), to = [o.x / 100, o.y / 100, (o.z || 0) / 100, (o.r || 0) * Math.PI / 180]; seen.add(key);
     let m = G3.moving.get(key); if (!m) G3.moving.set(key, m = {from: to, to, at: now, now: to});
     if (to.some((x, i) => Math.abs(x - m.to[i]) > 0.001)) { m.from = Math.hypot(to[0] - m.now[0], to[1] - m.now[1]) > 400 ? to : m.now; m.to = to; m.at = now; }
     const k = Math.min(1, (now - m.at) / 4200); if (k < 1) glide = true;
@@ -165,10 +252,37 @@ function frame3D(now) {
   const dt = Math.min(0.1, G3.last ? (now - G3.last) / 1000 : 0.016); G3.last = now;
   const flying = fly(dt), glide = movingThings(now);
   if (G3.follow) { const m = G3.moving.get(G3.follow); if (m) G3.at = [m.now[0], m.now[1], m.now[2] + 1]; else G3.follow = null; }
-  camera();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(...SKY, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  drawGround(); drawParts(0); drawLabels();
+  camera(); makeShade();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  drawSky(); drawGround(); drawLand(false); drawParts(0); drawLand(true); drawBeams(); drawLabels();
   if (flying || glide) ask3D(); else G3.last = 0;
+}
+/** What every program needs for the light. */
+function giveLight({u}) {
+  const gl = G3.gl; if (u.view) gl.uniformMatrix4fv(u.view, false, G3.view); gl.uniform3fv(u.eye, G3.eye); gl.uniform1f(u.fog, fogNow()); gl.uniform1i(u.shaded, G3.shadeOn ? 1 : 0); if (G3.sunView) gl.uniformMatrix4fv(u.sunView, false, G3.sunView);
+}
+function drawSky() {
+  const gl = G3.gl, {p, u} = G3.sky; gl.useProgram(p); giveLight(G3.sky); gl.bindVertexArray(G3.floorVao); gl.disable(gl.DEPTH_TEST); const f = Math.tan(0.42);
+  gl.uniform3fv(u.front, G3.front); gl.uniform3fv(u.right, G3.right); gl.uniform3fv(u.up, G3.up); gl.uniform2f(u.wide, f * G3.cv.width / G3.cv.height, f); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST);
+}
+/** The factory as the sun sees it, around the place that is looked at. What is behind something there is in a shadow. */
+function makeShade() {
+  const gl = G3.gl; G3.shadeOn = !M.off.has('shadows') && G3.far < 900 && G3.count > 0; if (!G3.shadeOn) return;
+  const N = 2048;
+  if (!G3.shade) {
+    const c = gl.createTexture(), f = gl.createFramebuffer(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, c); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, N, N);
+    for (const [k, v] of [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, c, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); G3.shade = {c, f}; gl.activeTexture(gl.TEXTURE0);
+  }
+  const sun = unit3([-0.5, -0.62, 0.72]), x = unit3(cross3([0, 0, 1], sun)), y = cross3(sun, x), wide = Math.max(40, G3.far * 1.15), deep = 1500, cell = 2 * wide / N;
+  // the middle keeps to whole points of the picture, or shadows would shiver while the camera moves
+  const ax = Math.round(dot3(G3.at, x) / cell) * cell, ay = Math.round(dot3(G3.at, y) / cell) * cell, az = dot3(G3.at, sun);
+  const ox = (dot3(G3.eye, x) - ax) / wide, oy = (dot3(G3.eye, y) - ay) / wide, oz = -(dot3(G3.eye, sun) - az) / deep;
+  G3.sunView = new Float32Array([x[0] / wide, y[0] / wide, -sun[0] / deep, 0, x[1] / wide, y[1] / wide, -sun[1] / deep, 0, x[2] / wide, y[2] / wide, -sun[2] / deep, 0, ox, oy, oz, 1]);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); // it cannot be read while it is made
+  gl.bindFramebuffer(gl.FRAMEBUFFER, G3.shade.f); gl.viewport(0, 0, N, N); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
+  const old = G3.view, on = G3.shadeOn; G3.view = G3.sunView; G3.shadeOn = false; drawParts(3); drawLand(false, true); G3.view = old; G3.shadeOn = on; gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G3.shade.c); gl.activeTexture(gl.TEXTURE0);
 }
 const fogNow = () => 0.35 / Math.max(2500, G3.far * 3);
 function drawGround() {
@@ -179,25 +293,35 @@ function drawGround() {
     G3.texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, G3.texture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     G3.picture = M.picture;
   }
-  gl.useProgram(p); gl.bindVertexArray(G3.floorVao); gl.uniformMatrix4fv(u.view, false, G3.view); gl.uniform3fv(u.eye, G3.eye); gl.uniform3fv(u.sky, SKY); gl.uniform1f(u.fog, fogNow()); gl.uniform1f(u.height, G3.ground);
-  gl.uniform4f(u.box, WORLD.x0, WORLD.y0, WORLD.x1, WORLD.y1); gl.uniform1i(u.there, M.picture ? 1 : 0); gl.uniform1i(u.picture, 0); if (M.picture) gl.bindTexture(gl.TEXTURE_2D, G3.texture);
+  gl.useProgram(p); giveLight(G3.floor); gl.bindVertexArray(G3.floorVao); gl.uniform1f(u.height, G3.ground); gl.uniform1i(u.lines, M.off.has('grid3') ? 0 : 1); sendLand(); gl.uniform1i(u.known, landShown() ? 1 : 0); gl.uniform4f(u.field, LAND.x, LAND.y, LAND.step, LAND.side);
+  gl.uniform4f(u.box, WORLD.x0, WORLD.y0, WORLD.x1, WORLD.y1); gl.uniform1i(u.there, M.picture && !M.off.has('picture') ? 1 : 0); if (M.picture) gl.bindTexture(gl.TEXTURE_2D, G3.texture);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
-/** mode 0 is the picture, 1 writes numbers of the parts instead of colours, to know what is under the mouse. */
+/** A thin light above every player, so that they are found from far away. */
+function drawBeams() {
+  const l = [...G3.moving.values()].filter((m) => m.thing.client); if (!l.length || M.off.has('player')) return;
+  const gl = G3.gl, {p, u} = G3.parts, b = new ArrayBuffer(l.length * 24), v = new DataView(b), wide = Math.max(0.25, G3.far * 0.004); gl.useProgram(p); giveLight(G3.parts); gl.bindVertexArray(G3.vao);
+  l.forEach((m, i) => { [m.now[0], m.now[1], m.now[2] + 2, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); v.setInt16(i * 24 + 22, 32767, true); });
+  gl.bindBuffer(gl.ARRAY_BUFFER, G3.lively); gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(3, 4, gl.SHORT, true, 24, 16);
+  gl.uniform1i(u.mode, 2); gl.uniform1i(u.along, 0); gl.uniform1f(u.whole, 1); gl.uniform1f(u.grow, 0); gl.uniform3f(u.off, 0, 0, 0); gl.uniform3f(u.size, wide, wide, Math.max(20, G3.far * 0.35)); gl.uniform3f(u.colour, 1, 0.55, 0.2); gl.uniform1f(u.alpha, 0.5);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.drawArraysInstanced(gl.TRIANGLES, ...G3.forms[CYL], l.length); gl.depthMask(true); gl.disable(gl.BLEND);
+}
+/** mode 0 is the picture, 1 writes numbers of the parts instead of colours, to know what is under the mouse, 3 only depths for the shadows. */
 function drawParts(mode) {
   const gl = G3.gl, {p, u} = G3.parts; gl.useProgram(p); gl.bindVertexArray(G3.vao);
-  gl.uniformMatrix4fv(u.view, false, G3.view); gl.uniform3fv(u.eye, G3.eye); gl.uniform3fv(u.sky, SKY); gl.uniform1f(u.fog, fogNow()); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
+  giveLight(G3.parts); gl.uniform1i(u.mode, mode); gl.uniform1f(u.grow, 0); gl.uniform1f(u.alpha, 1);
   const lively = [...G3.moving.values()], hide = new Set(M.off); if (lively.some((m) => m.thing.live)) hide.add('vehicle'); if (lively.some((m) => m.thing.client)) hide.add('player');
-  const draw = (shape, from, count, base) => {
+  const draw = (shape, from, count, base, plan) => {
+    gl.uniform1i(u.plan, plan || 0);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 24, from * 24); gl.vertexAttribPointer(3, 4, gl.SHORT, true, 24, from * 24 + 16);
     gl.uniform1i(u.along, shape.along); gl.uniform1f(u.whole, shape.whole || 1); gl.uniform1i(u.base, base);
     for (const s of shape.pieces) {
-      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode !== 2) gl.uniform3fv(u.colour, s[8] || (s[8] = rgb(s[7]))); gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
+      gl.uniform3f(u.off, s[1], s[2], s[3]); gl.uniform3f(u.size, s[4], s[5], s[6]); if (mode === 0) gl.uniform3fv(u.colour, s[8] || (s[8] = rgb(s[7]))); gl.uniform1f(u.edges, s[0] === BOX || s[0] === RAMP ? 1 : 0);
       gl.drawArraysInstanced(gl.TRIANGLES, ...G3.forms[s[0]], count);
     }
   };
   gl.bindBuffer(gl.ARRAY_BUFFER, G3.still);
-  for (const g of G3.groups) if (!hide.has(g.kind)) draw(g.shape, g.from, g.count, g.from + 1);
+  for (const g of G3.groups) if (!hide.has(g.kind) && !hide.has(g.cls) && !(mode === 3 && /PowerLine/.test(g.cls))) draw(g.shape, g.from, g.count, g.from + 1, g.plan);
   if (lively.length) {
     const b = new ArrayBuffer(lively.length * 24), v = new DataView(b);
     lively.forEach((m, i) => { const [x, y, z, r] = m.now; [x, y, z, 0].forEach((n, k) => v.setFloat32(i * 24 + k * 4, n, true)); v.setInt16(i * 24 + 20, Math.sin(r / 2) * 32767, true); v.setInt16(i * 24 + 22, Math.cos(r / 2) * 32767, true); });
@@ -239,7 +363,7 @@ function pick3D(px, py) {
   }
   const x = Math.round(px), y = Math.round(H - py), R = 3, box = [Math.max(0, x - R), Math.max(0, y - R), 2 * R + 1, 2 * R + 1], b = new Uint8Array(box[2] * box[3] * 4);
   camera(); gl.bindFramebuffer(gl.FRAMEBUFFER, G3.target.f); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...box); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  drawParts(1); gl.readPixels(...box, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  drawLand(false, true); drawParts(1); gl.readPixels(...box, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   let id = 0, far = 99; for (let i = 0; i < b.length; i += 4) { const n = b[i] | b[i + 1] << 8 | b[i + 2] << 16, d = Math.hypot(i / 4 % box[2] - R, Math.floor(i / 4 / box[2]) - R); if (n && d < far) { id = n; far = d; } }
   if (!id) return null;
   if (id > G3.count) { const m = [...G3.moving.values()][id - G3.count - 1]; return m && {thing: m.thing, at: m.now, index: null}; }
@@ -249,14 +373,19 @@ function pick3D(px, py) {
 }
 /** The place on the ground under the mouse. */
 function groundAt(px, py) {
-  camera(); const f = Math.tan(0.42), x = (px / G3.cv.width * 2 - 1) * f * G3.cv.width / G3.cv.height, y = (1 - py / G3.cv.height * 2) * f, d = [0, 1, 2].map((i) => G3.front[i] + G3.right[i] * x + G3.up[i] * y), k = (G3.ground - G3.eye[2]) / d[2];
-  return k > 0 && k < 9000 ? [G3.eye[0] + d[0] * k, G3.eye[1] + d[1] * k, G3.ground] : null;
+  camera(); const f = Math.tan(0.42), x = (px / G3.cv.width * 2 - 1) * f * G3.cv.width / G3.cv.height, y = (1 - py / G3.cv.height * 2) * f, d = unit3([0, 1, 2].map((i) => G3.front[i] + G3.right[i] * x + G3.up[i] * y)), at = (k) => G3.eye.map((e, i) => e + d[i] * k);
+  if (landShown()) for (let k = 0, last = 0; k < 9000; last = k, k += Math.max(1, k * 0.01)) {
+    const p = at(k), z = landHeight(p[0], p[1]); if (z === null || p[2] > z) continue;
+    let a = last, b = k; for (let i = 0; i < 12; i++) { const m = (a + b) / 2, q = at(m), h = landHeight(q[0], q[1]); if (h !== null && q[2] < h) b = m; else a = m; }
+    return at(b);
+  }
+  const k = (G3.ground - G3.eye[2]) / d[2]; return k > 0 && k < 9000 ? at(k) : null;
 }
 
 /* ---- moving around ---- */
 
 function moveBy(side, forward, up) {
-  G3.follow = null; const c = Math.cos(G3.yaw), s = Math.sin(G3.yaw);
+  G3.follow = M.follow = null; const c = Math.cos(G3.yaw), s = Math.sin(G3.yaw);
   G3.at = [Math.max(WORLD.x0, Math.min(WORLD.x1, G3.at[0] + c * forward - s * side)), Math.max(WORLD.y0, Math.min(WORLD.y1, G3.at[1] + s * forward + c * side)), Math.max(-2000, Math.min(4000, G3.at[2] + up))];
 }
 function fly(dt) {
@@ -265,7 +394,7 @@ function fly(dt) {
   G3.yaw += turn * dt * 1.4; if (side || way || up) moveBy(side * v, way * v, up * v); return true;
 }
 function zoom3D(f) { G3.far = Math.max(3, Math.min(6000, G3.far / f)); ask3D(); }
-function look3D(x, y, z) { G3.follow = null; G3.at = [x, y, z === undefined ? G3.at[2] : z]; G3.far = Math.min(G3.far, 90); G3.placed = true; ask3D(); }
+function look3D(x, y, z) { G3.follow = M.follow = null; G3.at = [x, y, z === undefined ? G3.at[2] : z]; G3.far = Math.min(G3.far, 90); G3.placed = true; ask3D(); }
 
 function set3D(on) {
   G3.on = on; try { localStorage.setItem('map-3d', on ? '1' : '0'); } catch (e) { /* optional */ }
@@ -275,7 +404,7 @@ function set3D(on) {
   }
   if (M.box) M.box.classList.toggle('three', on);
   if (G3.cv && $('live-bar') && $('live-bar').contains(document.activeElement)) (on ? G3.cv : M.cv).focus({preventScroll: true}); // or the bar would not be drawn again
-  mapInfo(null); drawLiveBar(); if (on) loadScene().catch(report); ask3D(); repaintMap();
+  mapInfo(null); drawLiveBar(); if (on) { if (M.follow) G3.follow = M.follow; loadScene().catch(report); } ask3D(); repaintMap();
 }
 function mount3D(box) {
   const cv = G3.cv = h('canvas', {class: 'gl', tabindex: '0', 'aria-label': t('d3')}), over = G3.over = h('canvas', {class: 'gl names', 'aria-hidden': 'true'});
@@ -294,15 +423,15 @@ function mount3D(box) {
   const up = (e) => { const had = ptr.delete(e.pointerId); gap = 0; if (ptr.size) return; box.classList.remove('drag'); if (had && e.type === 'pointerup' && moved < 6) { const p = point(e), o = choose(p); if (e.button === 2) menu(e, p, o); } };
   const menu = (e, p, o) => {
     const at = o ? o.at : groundAt(...p); if (!at) return; const m = o && o.index === null && [...G3.moving].find(([, x]) => x.thing === o.thing), items = mapItems(o && o.thing, at[0], at[1]);
-    popup({clientX: e.clientX, clientY: e.clientY}, [items[0], [t('d3_look'), () => look3D(...at)], m ? [t('d3_follow'), () => { G3.follow = m[0]; G3.far = Math.min(G3.far, 25); ask3D(); }] : false, ...items.slice(1)]);
+    popup({clientX: e.clientX, clientY: e.clientY}, [items[0], [t('d3_look'), () => look3D(...at)], m ? [t('d3_follow'), () => o.thing.client ? watchPlayer(o.thing.client, true) : (G3.follow = m[0], G3.far = Math.min(G3.far, 25), ask3D())] : false, ...items.slice(1)]);
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('contextmenu', (e) => { if (!e.shiftKey) e.preventDefault(); });
   cv.addEventListener('dblclick', (e) => { const p = point(e), o = pick3D(...p), at = o ? o.at : groundAt(...p); if (at) look3D(...at); });
   cv.addEventListener('wheel', (e) => { e.preventDefault(); zoom3D(Math.exp(-Math.max(-200, Math.min(200, e.deltaY * (e.deltaMode ? 40 : 1))) / 450)); }, {passive: false});
   const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
-  cv.addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; if (KEYS.includes(e.code)) { e.preventDefault(); G3.keys.add(e.code); ask3D(); } else if (e.key === '+' || e.key === '=') zoom3D(1.4); else if (e.key === '-') zoom3D(1 / 1.4); else if (e.key === 'Escape') { G3.pick = null; G3.follow = null; mapInfo(null); ask3D(); } });
+  cv.addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; if (KEYS.includes(e.code)) { e.preventDefault(); G3.keys.add(e.code); ask3D(); } else if (e.key === '+' || e.key === '=') zoom3D(1.4); else if (e.key === '-') zoom3D(1 / 1.4); else if (e.key === 'Escape') { G3.pick = null; G3.follow = M.follow = null; mapInfo(null); ask3D(); } });
   cv.addEventListener('keyup', (e) => G3.keys.delete(e.code)); cv.addEventListener('blur', () => G3.keys.clear());
-  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); G3.texture = null; });
+  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); G3.texture = G3.shade = G3.heights = null; });
   cv.addEventListener('webglcontextrestored', () => { try { startGL(); } catch (e) { console.error(e); } ask3D(); });
   if (G3.on) set3D(true);
 }

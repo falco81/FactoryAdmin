@@ -7,7 +7,7 @@ It needs programs that you install by hand, see README.md next to this file. The
 missing. It then downloads the modding project and the source of the mod next to itself, or into the given folder, builds
 them and puts the result and the logs into the folder "result".
 
-Run it again after an update of the game or of the mod. It takes its own newest version, the newest source of the mod and the
+Run it again after an update of the game or of the mod. It first takes its own newest version from GitHub, then the newest source of the mod and the
 newest Satisfactory Mod Loader (another one can be chosen with -Sml), and builds only what has changed. When the game has moved
 to another engine or another Wwise, it stops and says what to install.
 #>
@@ -45,6 +45,26 @@ $Source = "$Folder\FactoryAdmin"
 $Result = "$Folder\result"
 
 if ($Sml -and $Sml -notmatch '^v\d+\.\d+\.\d+$') { Stop-Build 'The version of the mod loader has the form v3.12.1' }
+
+# ---- the newest version of this script and of the mod ----
+New-Item -ItemType Directory -Force $Folder, $Result | Out-Null
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    Say 'Looking for a newer version of this script and of the mod'
+    if (Test-Path "$Source\.git") { $failed = Invoke-Program git @('-C', $Source, 'pull', '--ff-only') }
+    else { $failed = Invoke-Program git @('clone', '--depth', '1', '--filter=blob:none', '--sparse', 'https://github.com/falco81/FactoryAdmin.git', $Source) }
+    if (-not $failed) { $failed = Invoke-Program git @('-C', $Source, 'sparse-checkout', 'set', 'mod') }
+    $newest = "$Source\mod\build.ps1"
+    if ($failed -and -not (Test-Path $newest)) { Stop-Build 'The source of the mod could not be downloaded.' }
+    if ($failed) { Write-Host 'GitHub could not be reached, going on with what is here.' -ForegroundColor Yellow }
+    $text = { param($File) [IO.File]::ReadAllText($File).Replace("`r", '') }
+    if (-not $failed -and -not $env:FACTORYADMIN_BUILD -and (Test-Path $newest) -and (& $text $newest) -cne (& $text $PSCommandPath)) {
+        Say 'Continuing with a newer version of this script'
+        Copy-Item -Force $newest $PSCommandPath
+        $env:FACTORYADMIN_BUILD = '1'
+        try { & $PSCommandPath @PSBoundParameters } finally { $env:FACTORYADMIN_BUILD = '' }
+        exit $LASTEXITCODE
+    }
+}
 
 # ---- what must be installed ----
 function Read-Needs {
@@ -106,24 +126,6 @@ Test-Installed
 if ($CheckOnly) { Write-Host 'Everything is there.' -ForegroundColor Green; exit 0 }
 
 # ---- sources ----
-New-Item -ItemType Directory -Force $Folder, $Result | Out-Null
-Say 'Downloading the newest source of the mod'
-if (Test-Path "$Source\.git") { $failed = Invoke-Program git @('-C', $Source, 'pull', '--ff-only') }
-else { $failed = Invoke-Program git @('clone', '--depth', '1', '--filter=blob:none', '--sparse', 'https://github.com/falco81/FactoryAdmin.git', $Source) }
-if (-not $failed) { $failed = Invoke-Program git @('-C', $Source, 'sparse-checkout', 'set', 'mod') }
-if ($failed) { Stop-Build 'The source of the mod could not be downloaded.' }
-
-# The script itself may have a newer version, which then goes on.
-$newest = "$Source\mod\build.ps1"
-$text = { param($File) [IO.File]::ReadAllText($File).Replace("`r", '') }
-if (-not $env:FACTORYADMIN_BUILD -and (Test-Path $newest) -and (& $text $newest) -cne (& $text $PSCommandPath)) {
-    Say 'Continuing with a newer version of this script'
-    Copy-Item -Force $newest $PSCommandPath
-    $env:FACTORYADMIN_BUILD = '1'
-    try { & $PSCommandPath @PSBoundParameters } finally { $env:FACTORYADMIN_BUILD = '' }
-    exit $LASTEXITCODE
-}
-
 $SmlUrl = 'https://github.com/satisfactorymodding/SatisfactoryModLoader.git'
 $have = ''
 if (Test-Path $Uproject) { $have = 'v' + (Get-Content -Raw "$Project\Mods\SML\SML.uplugin" | ConvertFrom-Json).SemVersion }
@@ -161,7 +163,7 @@ if ($EngineName -ne $engineBefore) { Test-Installed }
 # Only the source is replaced. What has been built stays, so that the next build is quick.
 $target = "$Project\Mods\$Mod"
 New-Item -ItemType Directory -Force "$target\Content" | Out-Null
-foreach ($part in 'Source', 'Config') { if (Test-Path "$target\$part") { Remove-Item -Recurse -Force "$target\$part" } }
+foreach ($part in 'Source', 'Config', 'Resources') { if (Test-Path "$target\$part") { Remove-Item -Recurse -Force "$target\$part" } }
 Copy-Item -Recurse -Force "$Source\mod\$Mod\*" $target
 
 # The mod is built against this version of the loader, so the server needs at least this one.

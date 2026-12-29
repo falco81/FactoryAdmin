@@ -24,5 +24,5 @@ PAGES.world = () => {
   const used = cols.filter(([k]) => !['n', 'e'].includes(k) || rows.some((o) => o[k]));
   if (rows.some((o) => o.on !== undefined)) used.push(['on', 'state', 'node', (o) => (o.on ? 1 : 0), (o) => (o.on === undefined ? '' : lampOf(o.on, 'on', 'off'))]);
   return [head, offlineNote(), kinds, h('div', {class: 'stack', style: {gap: '12px'}}, find, h('div', {class: 'soft hint'}, t('map_time', when(w.at)), ' · ', t('parts_n', num(w.parts || 0))),
-    h('section', {class: 'sheet'}, dataTable('world-' + kind, rows, used, (o) => [o.n || niceName(o.c), [t('show_on_map'), () => showOnMap(o.x, o.y)], ...mapItems(o).slice(1)], q ? 'none_found_here' : 'nothing_here')))];
+    h('section', {class: 'sheet'}, dataTable('world-' + kind, rows, used, (o) => [o.n || niceName(o.c), [t('show_on_map'), () => showOnMap(o.x, o.y, o.z)], ...mapItems(o).slice(1)], q ? 'none_found_here' : 'nothing_here')))];
 };

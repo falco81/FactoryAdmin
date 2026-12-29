@@ -1,5 +1,26 @@
 # Changes
 
+## 1.5.0 (2026-12-29)
+
+* New page **Editor** for the running game, with the mod FactoryAdmin Live: give and take items, look into inventories, heal and
+  teleport players, add coupons, set the time of day, unlock milestones, recipes and research. Nobody is disconnected
+* The same in the menus of players, and on the map and in the 3D view with a right-click: contents of storages, teleport a player to
+  a building, dismantle a building with or without giving the material to somebody
+* Before something is dismantled or unlocked, the game is saved as `FactoryAdmin-before-edit`, at most once in 15 minutes. Every
+  change is written to Records
+* The overview shows whether the passwords of the server are set, and shows and copies them. The game does not tell them, so a
+  password that was set before this version has to be entered once. They are kept encrypted, and looking at them is recorded
+* The mod FactoryAdmin Live has a picture and a description
+* **Foundations, walls and other parts are shown again with Satisfactory 1.2.** The game writes them in a new form, which was read
+  wrongly, so none were found
+* **Landscape** with water on the map and in the 3D view. A saved game does not contain it, so FactoryAdmin Live 0.2.0 measures it in
+  the running game: by itself around players, on request around the factory or on the whole map. The result is kept on the server
+* The 3D view has a sky, sunlight, shadows, haze, plates on floors and panels on walls
+* **Players** on the map: a list with places, show or follow one of them, a figure and a column of light that is seen from far away
+* Layers: landscape, water, shadows, grid and map picture can be turned off, floors, walls, beams, belts and pipes are separate, and in
+  the 3D view also single kinds of buildings
+* `mod/build.ps1` looks for its own newer version on GitHub first, before it checks the installed programs
+
 ## 1.4.0 (2026-12-29)
 
 * **FactoryAdmin Live** on the page Updates: upload the package of the own mod, FactoryAdmin installs it with a fitting

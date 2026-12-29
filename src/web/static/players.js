@@ -118,7 +118,7 @@ async function deleteLine(m) {
 const personFile = (p) => { location.href = '/api/players/file?key=' + p.key; };
 function personItems(p) {
   const c = clientOf(p.key)[0], known = p.key !== NO_KEY;
-  return [personName(p), c ? [t('write'), () => players.write(c), '', !S.game.script] : false, c && c.placed ? [t('show_on_map'), () => showOnMap(c.x, c.y)] : false,
+  return [personName(p), c ? [t('write'), () => players.write(c), '', !S.game.script] : false, c && c.placed ? [t('show_on_map'), () => watchPlayer(c)] : false, ...(c ? editItems(c) : []),
     known ? [t('role_set'), () => setRole(p)] : false, known ? [t('pl_note_edit'), () => editNote(p)] : false, p.account ? [t('copy_account'), () => copyText(p.account)] : false, profileOf(p) ? [t('pl_profile'), () => window.open(profileOf(p), '_blank', 'noopener')] : false, p.ip ? [t('copy_address'), () => copyText(p.ip)] : false, [t('pl_export'), () => personFile(p)], null,
     c ? [t('kick'), () => players.kick(c), 'bad'] : false, p.ip ? [t('ban'), () => banAddress(p.ip, personName(p), p.key), 'bad'] : false, [t('pl_delete'), () => deletePerson(p), 'bad']];
 }
@@ -195,7 +195,7 @@ function personCard() {
   const d = S.personData && S.personData.key === p.key ? S.personData : null, cs = clientOf(p.key), c = cs[0], known = p.key !== NO_KEY;
   const fact = (label, value) => h('div', {}, h('span', {class: 'soft hint'}, t(label)), h('b', {}, value));
   const tools = [
-    c && S.game.script ? button(t('write'), () => players.write(c), '', {'data-focus': 'pw'}) : null, c && c.placed ? button(t('show_on_map'), () => showOnMap(c.x, c.y), '', {'data-focus': 'pmap'}) : null,
+    c && S.game.script ? button(t('write'), () => players.write(c), '', {'data-focus': 'pw'}) : null, c && c.placed ? button(t('show_on_map'), () => watchPlayer(c), '', {'data-focus': 'pmap'}) : null,
     known ? button(t('role_set'), act(() => setRole(p)), '', {'data-focus': 'pr'}) : null, c && button(t('kick'), act(() => players.kick(c)), 'bad', {'data-focus': 'pk'}), p.ip ? button(t('ban'), act(() => banAddress(p.ip, personName(p), p.key)), 'bad', {'data-focus': 'pb'}) : null, more(() => personItems(p), 'pmore')].filter(Boolean);
   const other = p.names.filter((n) => n !== p.name);
   return h('div', {class: 'stack'}, h('section', {class: 'sheet'}, h('div', {class: 'person-head'},

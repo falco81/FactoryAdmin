@@ -54,7 +54,7 @@ const MACHINES = {
   BP_Truck: [[BOX, 3.4, 0, 1, 3, 3.6, 3.2, P.orange], [BOX, -1.6, 0, 1, 6.6, 3.8, 3.6, P.steel], [BOX, 0, 0, 0.3, 9, 3.4, 0.8, P.dark]], BP_Tractor: [[BOX, 1.6, 0, 0.8, 3, 2.4, 2.4, P.orange], [BOX, -1.8, 0, 0.8, 3, 2.8, 1.8, P.steel], [BOX, 0, 0, 0.3, 6.4, 3, 0.6, P.dark]], BP_Explorer: [[BOX, 0, 0, 0.6, 4.8, 2.6, 1, P.orange], [BOX, -0.4, 0, 1.6, 2.4, 2.2, 1.1, P.dark]], BP_Golfcart: [[BOX, 0, 0, 0.3, 2.4, 1.4, 0.7, P.orange], [BOX, 0, 0, 1.7, 1.8, 1.3, 0.1, P.light]], BP_GolfcartGold: [[BOX, 0, 0, 0.3, 2.4, 1.4, 1, P.yellow]],
   BP_Locomotive: [[BOX, 0, 0, 0.4, 16, 3.2, 0.9, P.dark], [BOX, 0, 0, 1.3, 15, 3.4, 3.2, P.orange], [BOX, 4.5, 0, 4.5, 5, 3, 1, P.dark]], BP_FreightWagon: [[BOX, 0, 0, 0.4, 16, 3.2, 0.9, P.dark], [BOX, 0, 0, 1.3, 14, 3.6, 3.8, P.steel]], BP_DroneTransport: [[BOX, 0, 0, 0, 4, 2.4, 1.4, P.orange], [BOX, 0, 0, 1.4, 1.2, 7, 0.4, P.dark]],
   BP_Crate: [[BOX, 0, 0, 0, 1.2, 1.2, 1.2, P.yellow]], BP_DropPod: [[CYL, 0, 0, 0, 5, 5, 4, P.light], [DOME, 0, 0, 4, 5, 5, 2.4, P.red]], Char_SpaceRabbit: [[BOX, 0, 0, -0.4, 1, 0.6, 0.7, P.green]],
-  Char_Player: [[BOX, 0, 0, -0.9, 0.5, 0.7, 1.4, '#e8863a'], [DOME, 0, 0, 0.5, 0.6, 0.6, 0.45, P.white]],
+  Char_Player: [[BOX, 0, -0.17, -0.9, 0.24, 0.22, 0.8, P.dark], [BOX, 0, 0.17, -0.9, 0.24, 0.22, 0.8, P.dark], [BOX, 0, 0, -0.15, 0.36, 0.6, 0.65, '#e8863a'], [BOX, -0.28, 0, -0.1, 0.24, 0.46, 0.55, P.grey], [BOX, 0, -0.4, -0.1, 0.18, 0.16, 0.6, '#e8863a'], [BOX, 0, 0.4, -0.1, 0.18, 0.16, 0.6, '#e8863a'], [CYL, 0, 0, 0.5, 0.38, 0.38, 0.2, P.white], [DOME, 0, 0, 0.7, 0.38, 0.38, 0.2, P.white], [BOX, 0.14, 0, 0.56, 0.12, 0.3, 0.16, '#2b3a44']],
 };
 function miner(colour, height) { return [[BOX, 0, 0, 0, 6, 14, 1, P.dark], [BOX, 0, 4, 1, 5, 5, 4, colour], [BOX, 0, -2, 1, 5, 6, height - 6, colour], [CYL, 0, -2, height - 5, 3, 3, 5, P.steel]]; }
 function burner() { return [[BOX, 0, 0, 0, 8, 8, 1, P.dark], [CYL, 0, 0, 1, 6, 6, 5, P.green], [CYL, 0, 0, 6, 2, 2, 2, P.dark]]; }
@@ -71,7 +71,7 @@ const WAYS = [
   [/./, [[BOX, 0, 0, -0.25, 1, 1.9, 0.25, P.belt], [BOX, 0, -0.95, -0.25, 1, 0.12, 0.4, P.orange], [BOX, 0, 0.95, -0.25, 1, 0.12, 0.4, P.orange]]],
 ];
 
-const colourOf = (c) => /Asphalt/.test(c) ? P.asphalt : /Glass|Window/.test(c) ? P.glass : /Concrete|Polished|Pillar/.test(c) ? P.concrete : /Metal|Steel|Frame|Catwalk|Fence|Railing|Walkway|Grip/.test(c) ? P.grey : /Orange/.test(c) ? P.orange : /Wall/.test(c) ? '#b9b3a6' : /Foundation|Ramp/.test(c) ? '#8f979e' : /^FP_Wood/.test(c) ? P.wood : P.grey;
+const colourOf = (c) => /Asphalt/.test(c) ? P.asphalt : /Glass|Window/.test(c) ? P.glass : /Concrete|Polished|Pillar/.test(c) ? P.concrete : /Metal|Steel|Frame|Catwalk|Fence|Railing|Walkway|Grip/.test(c) ? P.grey : /Orange/.test(c) ? P.orange : /Wall/.test(c) ? '#b9b3a6' : /Foundation|Ramp/.test(c) ? '#9aa0a3' : /^FP_Wood/.test(c) ? P.wood : P.grey;
 
 /** What to draw for a class: {pieces, along: 0 nothing, 1 the length goes along X, 2 along Z}. */
 const SHAPES = new Map();

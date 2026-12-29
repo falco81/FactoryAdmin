@@ -180,7 +180,7 @@ func newServer(cfg *Config, db *store) *server {
 	hub := newHub()
 	s := &server{cfg: cfg, db: db, hub: hub, limit: newThrottle(), gameUpdates: updates{game: true}}
 	s.backups = backups{srv: s, dir: backupState}
-	s.mods.srv, s.catalogue.srv, s.factory.srv, s.blocks.srv = s, s, s, s
+	s.mods.srv, s.catalogue.srv, s.factory.srv, s.blocks.srv, s.land.srv = s, s, s, s, s
 	s.messages = messages{srv: s, turn: map[string]int{}, sent: map[string]time.Time{}}
 	s.rules = rules{srv: s, spoke: map[string][]time.Time{}, still: map[uint32]*idle{}}
 	s.history = history{srv: s, here: map[uint32]*visit{}}
@@ -200,6 +200,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	s.game.tagOf = s.tagOf
 	s.game.onClient = func(c Client) { s.arrived(ctx, c) }
 	s.game.liveMod = s.mods.liveState
+	s.game.editor = s.editReady
 	s.game.onReady = func() { s.applyManaged(ctx) }
 	go s.game.run(ctx)
 	go s.hub.stateLoop(ctx, s.game.snapshot)
@@ -207,6 +208,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	go s.watchStatus(ctx)
 	go s.watchUpdates(ctx)
 	go s.backups.watch(ctx)
+	go s.land.watch(ctx)
 	go s.messages.watch(ctx)
 	go s.rules.watch(ctx)
 	go s.history.watch(ctx)

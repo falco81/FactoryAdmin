@@ -125,7 +125,8 @@ var kinds = []struct {
 	{"extractor", []string{"Build_Miner", "Build_OilPump", "Build_WaterPump", "Build_Fracking"}},
 	{"production", []string{"Build_Smelter", "Build_Foundry", "Build_Constructor", "Build_Assembler", "Build_Manufacturer", "Build_OilRefinery", "Build_Packager", "Build_Blender", "Build_HadronCollider", "Build_Converter", "Build_QuantumEncoder"}},
 	{"storage", []string{"Build_Storage", "Build_IndustrialTank", "Build_PipeStorageTank", "Build_CentralStorage"}},
-	{"belt", []string{"Build_ConveyorBelt", "Build_ConveyorLift", "Build_ConveyorAttachment", "Build_Pipeline", "Build_ConveyorPole", "Build_ConveyorCeiling", "Build_Pipe", "Build_Valve"}},
+	{"belt", []string{"Build_Conveyor"}},
+	{"pipe", []string{"Build_Pipe", "Build_Valve", "Build_HyperPole"}},
 	{"rail", []string{"Build_RailroadTrack", "Build_RailroadBlockSignal", "Build_RailroadPathSignal", "Build_RailroadSwitch", "Build_RailroadEnd"}},
 	{"hub", []string{"Build_TradingPost", "Build_HubTerminal", "Build_SpaceElevator", "Build_ResourceSink", "Build_Mam", "Build_WorkBench", "Build_Workshop", "Build_BlueprintDesigner", "Build_RadarTower", "Build_Portal"}},
 	{"sign", []string{"Build_StandaloneWidgetSign", "MapMarker"}},
@@ -141,6 +142,22 @@ func kindOf(class string) string {
 		}
 	}
 	return "other"
+}
+
+// partKind sorts the parts without a life of their own.
+func partKind(class string) string {
+	has := func(l ...string) bool {
+		return slices.ContainsFunc(l, func(s string) bool { return strings.Contains(class, s) })
+	}
+	switch {
+	case has("Beam", "Pillar", "Fence", "Railing", "Catwalk", "Stair", "Ladder", "Walkway"):
+		return "part"
+	case has("Wall", "Gate", "Door", "Window"):
+		return "wall"
+	case has("Foundation", "Ramp", "Roof", "Floor", "Asphalt", "_FG_", "Quarter", "Frame"):
+		return "floor"
+	}
+	return "part"
 }
 
 type item struct {
@@ -205,7 +222,7 @@ func (s *server) getMap(w http.ResponseWriter, r *http.Request, _ *Admin) {
 		return
 	}
 	classes, index, points, named := []string{}, map[string]int{}, []int{}, []item{}
-	parts := []int{}
+	parts, partCount := map[string][]int{}, map[string]int{}
 	if world != nil {
 		put := func(to []int, t *thing) []int {
 			n, known := index[t.Class]
@@ -228,13 +245,19 @@ func (s *server) getMap(w http.ResponseWriter, r *http.Request, _ *Admin) {
 		for i := range world.Markers {
 			named = append(named, asItem(&world.Markers[i]))
 		}
-		seen := map[[2]int]bool{}
+		type spot struct {
+			kind string
+			x, y int
+		}
+		seen := map[spot]bool{}
 		for i := range world.Light { // several floors look like one from above
 			t := &world.Light[i]
-			at := [2]int{int(t.X / 400), int(t.Y / 400)}
+			k := partKind(t.Class)
+			partCount[k]++
+			at := spot{k, int(t.X / 400), int(t.Y / 400)}
 			if !seen[at] {
 				seen[at] = true
-				parts = append(parts, int(t.X/100), int(t.Y/100))
+				parts[k] = append(parts[k], int(t.X/100), int(t.Y/100))
 			}
 		}
 	}
@@ -242,7 +265,7 @@ func (s *server) getMap(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	for i, c := range classes {
 		kindsOf[i] = kindOf(c)
 	}
-	out["classes"], out["kinds"], out["points"], out["named"], out["parts"] = classes, kindsOf, points, named, parts
+	out["classes"], out["kinds"], out["points"], out["named"], out["parts"], out["partCount"] = classes, kindsOf, points, named, parts, partCount
 	replyPacked(w, r, out)
 }
 
@@ -318,6 +341,15 @@ var liveKinds = map[string]string{
 func (s *server) getLive(w http.ResponseWriter, r *http.Request, _ *Admin) {
 	out := map[string]json.RawMessage{}
 	for _, k := range strings.Split(r.URL.Query().Get("kinds"), ",") {
+		if k == "people" { // from the own mod, it knows places without the other one
+			var o struct {
+				Players json.RawMessage `json:"players"`
+			}
+			if s.mods.own(r.Context(), map[string]any{"action": "state"}, &o) == nil && o.Players != nil {
+				out[k] = o.Players
+			}
+			continue
+		}
 		e := liveKinds[k]
 		if e == "" {
 			fail(w, http.StatusBadRequest, "bad_request")

@@ -3,10 +3,11 @@
 
 /** Edges of the world in metres. A picture of the whole map has the same edges. */
 const WORLD = {x0: -3246.99, x1: 4253.02, y0: -3750, y1: 3750};
-const MAP_KINDS = {parts: '#4c5863', belt: '#c9842f', rail: '#a58bd6', grid: '#5c86b8', storage: '#cbb26a', other: '#8b96a0', production: '#f0a04b', extractor: '#b06fd0', power: '#ffd84d', switch: '#ff6f61', hub: '#66d9a3', station: '#6fc3ff', vehicle: '#9be37d', crate: '#d2d9df', sign: '#ffffff', player: '#ffffff'};
-const MAP_ORDER = ['parts', 'belt', 'grid', 'rail', 'storage', 'other', 'extractor', 'production', 'power', 'switch', 'hub', 'station', 'crate', 'sign', 'vehicle', 'player'];
+const MAP_KINDS = {floor: '#4c5863', wall: '#6d6a62', part: '#5b6670', belt: '#c9842f', pipe: '#b89a4e', rail: '#a58bd6', grid: '#5c86b8', storage: '#cbb26a', other: '#8b96a0', production: '#f0a04b', extractor: '#b06fd0', power: '#ffd84d', switch: '#ff6f61', hub: '#66d9a3', station: '#6fc3ff', vehicle: '#9be37d', crate: '#d2d9df', sign: '#ffffff', player: '#ffffff'};
+const MAP_ORDER = ['floor', 'wall', 'part', 'pipe', 'belt', 'grid', 'rail', 'storage', 'other', 'extractor', 'production', 'power', 'switch', 'hub', 'station', 'crate', 'sign', 'vehicle', 'player'];
 const M = {scale: 0, x: 503, y: 0, data: null, sets: {}, live: [], off: new Set(['sign']), names: true, picture: null, box: null, cv: null, pick: null, goal: null, wait: '', liveAt: 0, find: ''};
 try { const o = JSON.parse(localStorage.getItem('map-off')); if (Array.isArray(o)) M.off = new Set(o); } catch (e) { /* optional */ }
+if (M.off.delete('parts')) ['floor', 'wall', 'part'].forEach((k) => M.off.add(k)); // before 1.5.0
 const keepLayers = () => { try { localStorage.setItem('map-off', JSON.stringify([...M.off])); } catch (e) { /* optional */ } };
 const mapVisible = () => S.me && (S.view === 'live' || S.over) && !document.hidden;
 
@@ -27,7 +28,7 @@ async function loadMap() {
     if (!M.data && !M.goal && (d.named || []).length) M.scale = 0; // the first view shows the factory
     M.data = d; M.sets = {};
     for (let i = 0; i < (d.points || []).length; i += 3) { const k = d.kinds[d.points[i]]; (M.sets[k] = M.sets[k] || []).push(d.points[i + 1], d.points[i + 2]); }
-    M.sets.parts = d.parts || [];
+    Object.assign(M.sets, d.parts || {});
     if (d.picture !== !!M.picture) loadMapPicture(d.picture);
     if (G3.on) loadScene().catch(report);
   } finally { showMapState(); repaintMap(); }
@@ -48,6 +49,10 @@ let liveTimer = null;
 /** Moving things are asked for only while somebody looks at them. */
 async function followLive() {
   clearTimeout(liveTimer);
+  if (S.me && M.cv && mapVisible()) { const s = landState.info; if (!s || Date.now() - landState.at > (s.left ? 3000 : 20000)) loadLand(); }
+  if (S.me && M.cv && mapVisible() && S.game.editor && S.clients.some((c) => !c.placed)) {
+    try { M.people = (await api('live?kinds=people')).people || []; } catch (e) { M.people = []; }
+  } else M.people = [];
   if (S.me && M.cv && mapVisible() && S.game.script) {
     try {
       const d = await api('live?kinds=trains,vehicles,drones'), one = (o, kind) => ({k: 'vehicle', live: true, c: o.ClassName, n: o.Name, x: o.location.x, y: o.location.y, z: o.location.z, r: o.location.rotation, speed: o.ForwardSpeed || o.FlyingSpeed || 0, kind, bad: o.Derailed, raw: o});
@@ -65,9 +70,23 @@ function wakeMap() {
   repaintMap();
 }
 
+/** Players with places: from the live data, or from the own mod where those are missing. */
+const placedPlayers = () => S.clients.map((c) => { if (c.placed) return c; const p = (M.people || []).find((x) => x.name === c.name); return p && p.x !== undefined ? {...c, placed: true, x: p.x, y: p.y, z: p.z, hp: p.health} : null; }).filter(Boolean);
+const playerKey = (c) => 'p' + (c.key || c.id || c.name);
+/** Shows a player on the map. With follow the view goes with them until somebody moves it. */
+function watchPlayer(c, follow) {
+  const now = placedPlayers().find((x) => playerKey(x) === playerKey(c)); if (!now) { toast(t('player_no_place'), true); return; }
+  if (M.off.delete('player')) keepLayers();
+  G3.far = Math.min(G3.far, 45); showOnMap(now.x, now.y, now.z); M.follow = follow ? playerKey(c) : null; if (follow) { G3.follow = M.follow; toast(t('player_followed', c.name)); }
+  mapInfo(mapThings().find((o) => o.client && playerKey(o.client) === playerKey(c)) || null); repaintMap();
+}
+function playersMenu(e) {
+  const l = placedPlayers(), r = e.currentTarget.getBoundingClientRect(), at = {clientX: r.left, clientY: r.bottom + 4};
+  popup(at, l.length ? [t('kind_player'), ...l.flatMap((c, i) => [i ? null : false, [t('player_show', c.name), () => watchPlayer(c, false)], [t('player_follow', c.name), () => watchPlayer(c, true)]]), M.follow ? null : false, M.follow ? [t('player_unfollow'), () => { M.follow = G3.follow = null; }] : false] : [t(S.clients.length ? 'player_no_place' : 'ed_nobody')]);
+}
 const mapThings = () => {
-  const named = (M.data && M.data.named || []).filter((o) => !(M.liveAt && o.k === 'vehicle') && !(S.clients.some((c) => c.placed) && o.k === 'player'));
-  const people = S.clients.filter((c) => c.placed).map((c) => ({k: 'player', c: 'Char_Player', n: (c.tag ? c.tag + ' ' : '') + c.name, x: c.x, y: c.y, z: c.z, client: c}));
+  const here = placedPlayers(), named = (M.data && M.data.named || []).filter((o) => !(M.liveAt && o.k === 'vehicle') && !(here.length && o.k === 'player'));
+  const people = here.map((c) => ({k: 'player', c: 'Char_Player', n: (c.tag ? c.tag + ' ' : '') + c.name, x: c.x, y: c.y, z: c.z, client: c}));
   return [...named, ...M.live, ...people].filter((o) => !M.off.has(o.k));
 };
 const thingName = (o) => o.n || niceName(o.c);
@@ -77,12 +96,14 @@ function renderMap() {
   const ctx = cv.getContext('2d', {alpha: false}), k = devicePixelRatio || 1, W = cv.width, H = cv.height, w = WORLD.x1 - WORLD.x0, hh = WORLD.y1 - WORLD.y0;
   const fit = Math.min(W / w, H / hh);
   if (!M.scale) { M.scale = fit; M.x = (WORLD.x0 + WORLD.x1) / 2; M.y = 0; if (M.data && M.data.named) centreOnFactory(W, H); }
+  if (M.follow) { const c = placedPlayers().find((x) => playerKey(x) === M.follow); if (c) { M.x = c.x / 100; M.y = c.y / 100; } }
   M.scale = Math.max(fit * 0.8, Math.min(40 * k, M.scale));
   M.x = Math.max(WORLD.x0, Math.min(WORLD.x1, M.x)); M.y = Math.max(WORLD.y0, Math.min(WORLD.y1, M.y));
   const sx = (x) => W / 2 + (x - M.x) * M.scale, sy = (y) => H / 2 + (y - M.y) * M.scale;
   ctx.fillStyle = '#11161b'; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#1b232a'; ctx.fillRect(sx(WORLD.x0), sy(WORLD.y0), w * M.scale, hh * M.scale);
-  if (M.picture) { ctx.imageSmoothingEnabled = M.scale < 2; ctx.globalAlpha = 0.8; ctx.drawImage(M.picture, sx(WORLD.x0), sy(WORLD.y0), w * M.scale, hh * M.scale); ctx.globalAlpha = 1; }
+  const land = landShown() && relief(); if (land) { ctx.imageSmoothingEnabled = true; ctx.drawImage(land, sx(LAND.x), sy(LAND.y), LAND.side * LAND.step * M.scale, LAND.side * LAND.step * M.scale); }
+  if (M.picture && !M.off.has('picture')) { ctx.imageSmoothingEnabled = M.scale < 2; ctx.globalAlpha = 0.8; ctx.drawImage(M.picture, sx(WORLD.x0), sy(WORLD.y0), w * M.scale, hh * M.scale); ctx.globalAlpha = 1; }
   // a grid that fits the zoom, with numbers in metres at the edges
   const step = [8, 40, 100, 200, 500, 1000].find((s) => s * M.scale > 70 * k) || 1000;
   ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.font = `${11 * k}px sans-serif`; ctx.textBaseline = 'top';
@@ -92,8 +113,8 @@ function renderMap() {
   ctx.stroke();
   for (const kind of MAP_ORDER) {
     const list = M.sets[kind]; if (!list || M.off.has(kind)) continue;
-    const real = {parts: 8, storage: 6, other: 4}[kind] || 2.5, side = Math.max(real * M.scale, (kind === 'parts' ? 1 : 1.5) * k), half = side / 2;
-    ctx.fillStyle = MAP_KINDS[kind]; ctx.globalAlpha = kind === 'parts' ? 0.75 : 1;
+    const flat = ['floor', 'wall', 'part'].includes(kind), real = {floor: 8, wall: 4, storage: 6, other: 4}[kind] || 2.5, side = Math.max(real * M.scale, (flat ? 1 : 1.5) * k), half = side / 2;
+    ctx.fillStyle = MAP_KINDS[kind]; ctx.globalAlpha = flat ? 0.75 : 1;
     for (let i = 0; i < list.length; i += 2) { const x = list[i], y = list[i + 1]; if (x > x0 - 9 && x < x1 + 9 && y > y0 - 9 && y < y1 + 9) ctx.fillRect(sx(x) - half, sy(y) - half, side, side); }
     ctx.globalAlpha = 1;
   }
@@ -130,7 +151,7 @@ function renderMap() {
 }
 /** The first view shows the place where most of the factory is. */
 function centreOnFactory(W, H) {
-  const l = [...(M.data.named || []).filter((o) => o.k !== 'crate').map((o) => [o.x / 100, o.y / 100])]; for (let i = 0; i < (M.data.parts || []).length; i += 14) l.push([M.data.parts[i], M.data.parts[i + 1]]);
+  const l = [...(M.data.named || []).filter((o) => o.k !== 'crate').map((o) => [o.x / 100, o.y / 100])]; const parts = (M.data.parts || {}).floor || []; for (let i = 0; i < parts.length; i += 14) l.push([parts[i], parts[i + 1]]);
   if (!l.length) return;
   const at = (n, f) => l.map((p) => p[n]).sort((a, b) => a - b)[Math.floor((l.length - 1) * f)], ax = at(0, 0.05), bx = at(0, 0.95), ay = at(1, 0.05), by = at(1, 0.95);
   M.x = (ax + bx) / 2; M.y = (ay + by) / 2; M.scale = Math.min(W / (bx - ax + 300), H / (by - ay + 300));
@@ -143,7 +164,8 @@ function mapItems(o, x, y) {
   return [name, [t('copy_place'), () => copyText(`${Math.round(at[0] / 100)} ${Math.round(at[1] / 100)}` + (o ? ` ${Math.round(at[2] / 100)}` : ''))], o && o.n ? [t('copy_name'), () => copyText(o.n)] : false,
     [t('map_ping'), async () => { await api('factory', {action: 'ping', x: at[0], y: at[1], z: at[2]}); toast(t('map_pinged')); }, '', !g.script],
     o && o.k === 'switch' ? [t('sw_on'), () => setSwitch(o.i, true), '', !g.script] : false, o && o.k === 'switch' ? [t('sw_off'), () => setSwitch(o.i, false), 'bad', !g.script] : false,
-    o && ['production', 'extractor'].includes(o.k) ? [t('machine_on'), () => setMachine(o.i, true), '', !g.script] : false, o && ['production', 'extractor'].includes(o.k) ? [t('machine_off'), () => setMachine(o.i, false), 'bad', !g.script] : false];
+    o && ['production', 'extractor'].includes(o.k) ? [t('machine_on'), () => setMachine(o.i, true), '', !g.script] : false, o && ['production', 'extractor'].includes(o.k) ? [t('machine_off'), () => setMachine(o.i, false), 'bad', !g.script] : false,
+    ...(o ? editThing(o) : [])];
 }
 async function setSwitch(id, on) { await api('factory', {action: 'switch', id, on}); toast(t(on ? 'sw_is_on' : 'sw_is_off')); if (S.view === 'factory') await loadView(); }
 async function setMachine(id, on) { await api('factory', {action: 'machine', id, on}); toast(t(on ? 'machine_is_on' : 'machine_is_off')); if (S.view === 'factory') await loadView(); }
@@ -160,7 +182,7 @@ function mapInfo(o) {
 }
 /** Shows a place given in centimetres, as the game counts. */
 function showOnMap(x, y, z) {
-  M.x = x / 100; M.y = y / 100; M.scale = 3 * (devicePixelRatio || 1); M.goal = true;
+  M.follow = null; M.x = x / 100; M.y = y / 100; M.scale = 3 * (devicePixelRatio || 1); M.goal = true;
   if (G3.on) look3D(x / 100, y / 100, z === undefined ? undefined : z / 100);
   if (S.over && $('panel').offsetWidth > $('main').clientWidth - 200) closePanel(); // nothing of the map would be seen
   if (S.view !== 'live' && !S.over) go('live');
@@ -178,12 +200,17 @@ function mapFindBox() {
 }
 function mapLayers(ev) {
   const old = $('map-layers'); if (old) { old.remove(); return; }
-  const count = (k) => (M.sets[k] ? M.sets[k].length / 2 : 0) + mapNamed(k), flip = (k) => (e) => { if (e.target.checked) M.off.delete(k); else M.off.add(k); keepLayers(); repaintMap(); };
+  const count = (k) => ((M.data && M.data.partCount || {})[k] || (M.sets[k] ? M.sets[k].length / 2 : 0)) + mapNamed(k), flip = (k) => (e) => { if (e.target.checked) M.off.delete(k); else M.off.add(k); keepLayers(); repaintMap(); };
+  const line = (k, colour, n) => h('label', {class: 'row'}, h('input', {type: 'checkbox', checked: !M.off.has(k), 'data-layer': k, onchange: flip(k)}), h('i', {class: 'swatch', style: {background: colour}}), h('span', {class: 'grow'}, t('kind_' + k)), n === undefined ? null : h('span', {class: 'soft num'}, num(n)));
+  const all = (on) => { for (const k of MAP_ORDER) if (on) M.off.delete(k); else M.off.add(k); keepLayers(); repaintMap(); box.querySelectorAll('[data-layer]').forEach((i) => { i.checked = !M.off.has(i.dataset.layer); }); };
+  // single buildings can be hidden too, they are known only in 3D
+  const single = (k) => { const l = G3.on ? [...new Map(G3.groups.filter((g) => g.kind === k).map((g) => [g.cls, 0])).keys()].map((c) => [c, G3.groups.filter((g) => g.cls === c && !g.way).reduce((n, g) => n + g.count, 0)]).sort((a, b) => b[1] - a[1]) : []; return l.length < 2 ? line(k, k === 'player' ? '#e8863a' : MAP_KINDS[k], k === 'player' ? S.clients.length : count(k)) : h('details', {class: 'layer'}, h('summary', {}, line(k, MAP_KINDS[k], count(k))), l.map(([c, n]) => h('label', {class: 'row'}, h('input', {type: 'checkbox', checked: !M.off.has(c), onchange: flip(c)}), h('span', {class: 'grow'}, niceName(c)), n ? h('span', {class: 'soft num'}, num(n)) : null))); };
   const file = h('input', {type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'sr', onchange: act(async () => { const f = file.files[0]; if (!f) return; toast(t('working')); await api('map/picture', undefined, {method: 'PUT', body: f}); loadMapPicture(true); box.remove(); toast(t('saved')); })});
   const box = h('div', {id: 'map-layers', class: 'sheet'}, h('div', {class: 'title'}, h('h2', {class: 'grow'}, t('map_layers')), h('button', {class: 'icon', type: 'button', 'aria-label': t('close'), title: t('close'), onclick: () => box.remove()}, icon('close'))),
-    h('div', {class: 'pad'}, [...MAP_ORDER].reverse().map((k) => h('label', {class: 'row'}, h('input', {type: 'checkbox', checked: !M.off.has(k), onchange: flip(k)}), h('i', {class: 'swatch', style: {background: k === 'player' ? '#e8863a' : MAP_KINDS[k]}}), h('span', {class: 'grow'}, t('kind_' + k)), h('span', {class: 'soft num'}, num(k === 'player' ? S.clients.length : count(k))))),
+    h('div', {class: 'pad'}, h('div', {class: 'row', style: {marginBottom: '6px'}}, button(t('layers_all'), () => all(true), 'small'), button(t('layers_none'), () => all(false), 'small')), [...MAP_ORDER].reverse().map(single),
+      line('land', '#6f7a4a'), G3.on ? [line('water', '#3f8f9c'), line('shadows', '#20262b'), line('grid3', '#c9d0c4')] : null, M.picture ? line('picture', '#7a8a99') : null,
       h('label', {class: 'row'}, h('input', {type: 'checkbox', checked: M.names, onchange: (e) => { M.names = e.target.checked; repaintMap(); }}), h('i', {class: 'swatch'}), t('map_names'))),
-    h('div', {class: 'pad stack', style: {gap: '8px', borderTop: '1px solid var(--line)'}}, h('b', {}, t('map_picture')), h('p', {class: 'soft hint'}, t('map_picture_help')), h('div', {class: 'row'}, button(t('map_picture_pick'), () => file.click(), 'small'), file, M.picture ? button(t('remove'), act(async () => { await api('map/picture', {}); loadMapPicture(false); box.remove(); }), 'small bad') : null)));
+    landBox(), h('div', {class: 'pad stack', style: {gap: '8px', borderTop: '1px solid var(--line)'}}, h('b', {}, t('map_picture')), h('p', {class: 'soft hint'}, t('map_picture_help')), h('div', {class: 'row'}, button(t('map_picture_pick'), () => file.click(), 'small'), file, M.picture ? button(t('remove'), act(async () => { await api('map/picture', {}); loadMapPicture(false); box.remove(); }), 'small bad') : null)));
   $('stage').append(box);
 }
 const mapNamed = (k) => (M.data && M.data.named || []).filter((o) => o.k === k).length;
@@ -200,7 +227,7 @@ function mountMap(stage) {
   cv.addEventListener('pointerdown', (e) => { if (e.button === 2) return; cv.setPointerCapture(e.pointerId); if (!ptr.size) moved = 0; ptr.set(e.pointerId, point(e)); box.classList.add('drag'); });
   cv.addEventListener('pointermove', (e) => {
     const p = point(e), old = ptr.get(e.pointerId), at = world(p); $('map-place').textContent = `${num(Math.round(at[0]))}, ${num(Math.round(at[1]))}`;
-    if (old && ptr.size === 1) { moved += Math.abs(p[0] - old[0]) + Math.abs(p[1] - old[1]); M.x -= (p[0] - old[0]) / M.scale; M.y -= (p[1] - old[1]) / M.scale; repaintMap(); }
+    if (old && ptr.size === 1) { moved += Math.abs(p[0] - old[0]) + Math.abs(p[1] - old[1]); M.follow = null; M.x -= (p[0] - old[0]) / M.scale; M.y -= (p[1] - old[1]) / M.scale; repaintMap(); }
     if (old) ptr.set(e.pointerId, p); else cv.style.cursor = nearest(p) ? 'pointer' : '';
     if (ptr.size === 2) { moved = 99; const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (gap) zoomTo(d / gap, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); gap = d; }
   });
@@ -208,7 +235,7 @@ function mountMap(stage) {
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { e.preventDefault(); zoomTo(Math.exp(-Math.max(-200, Math.min(200, e.deltaY * (e.deltaMode ? 40 : 1))) / 350), point(e)); }, {passive: false});
   cv.addEventListener('contextmenu', (e) => { if (e.shiftKey) return; e.preventDefault(); ptr.clear(); box.classList.remove('drag'); const p = point(e), o = nearest(p); mapInfo(o); popup({clientX: e.clientX, clientY: e.clientY}, mapItems(o, ...world(p))); });
-  cv.addEventListener('keydown', (e) => { const s = 120 / M.scale, k = {ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s]}[e.key]; if (k) { e.preventDefault(); M.x += k[0]; M.y += k[1]; repaintMap(); } else if (e.key === '+' || e.key === '=') zoomTo(1.6); else if (e.key === '-') zoomTo(1 / 1.6); else if (e.key === 'Escape') mapInfo(null); });
+  cv.addEventListener('keydown', (e) => { const s = 120 / M.scale, k = {ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s]}[e.key]; if (k) { e.preventDefault(); M.follow = null; M.x += k[0]; M.y += k[1]; repaintMap(); } else if (e.key === '+' || e.key === '=') zoomTo(1.6); else if (e.key === '-') zoomTo(1 / 1.6); else if (e.key === 'Escape') mapInfo(null); });
   mount3D(box);
   new ResizeObserver(() => { const k = devicePixelRatio || 1; cv.width = Math.round(box.clientWidth * k); cv.height = Math.round(box.clientHeight * k); G3.cv.width = cv.width; G3.cv.height = cv.height; if (G3.on) ask3D(); else renderMap(); }).observe(box);
   document.addEventListener('visibilitychange', () => { if (mapVisible()) { wakeMap(); followLive(); } });

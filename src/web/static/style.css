@@ -561,7 +561,7 @@ summary.title{cursor:pointer;padding:12px 16px;display:flex;align-items:center;g
 .chat-paper.mini{font-size:12px;padding:6px 9px;max-height:76px;overflow:hidden}.pick{justify-items:stretch}.pick>span{text-align:center}
 .picker{grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr))}input[type=color]{width:44px;height:30px;padding:2px;background:none;border:1px solid var(--line);border-radius:4px;cursor:pointer}
 .mod-pic{background:linear-gradient(#3a4650,#2b343d);color:#c9d3db}.mod-pic img{inset:0;width:100%;height:100%;object-fit:contain;image-rendering:auto}
-.secrets dd{grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.secrets{grid-template-columns:minmax(0,1fr);gap:2px}.secrets dd{grid-column:1;display:flex;gap:10px;align-items:center;min-height:38px;padding-bottom:6px}.secrets dd>:first-child{flex:1;min-width:0}
 .login .moving{animation:belt 1.6s linear infinite}@keyframes belt{to{stroke-dashoffset:-36}}@media (prefers-reduced-motion:reduce){.login .moving{animation:none}}
 #map-state{min-width:0;flex-basis:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cats.side{position:static;max-height:none}.cats button{overflow-wrap:anywhere}
@@ -571,3 +571,5 @@ summary.title{cursor:pointer;padding:12px 16px;display:flex;align-items:center;g
 .detail-text>.seg{flex:none}
 .map canvas.gl{display:none;position:absolute;inset:0}.map.three canvas{display:none}.map.three canvas.gl{display:block}.map canvas.names{pointer-events:none}
 .map.three #map-scale,.map.three #map-place{display:none}
+
+.layer summary{cursor:pointer;list-style-position:inside;display:flex;align-items:center}.layer summary::before{content:'▸';width:14px;flex:none;color:var(--soft)}.layer[open] summary::before{content:'▾'}.layer summary label{flex:1}.layer>label{margin-left:34px}#map-layers .pad>label.row{margin-left:14px}

@@ -205,7 +205,7 @@ func packScene(w *world, stamp int64) []byte {
 	for _, k := range keys {
 		kind := kindOf(k.class)
 		if k.light {
-			kind = "parts"
+			kind = partKind(k.class)
 		}
 		head.Groups = append(head.Groups, sceneGroup{k.class, kind, len(groups[k]), k.line})
 	}

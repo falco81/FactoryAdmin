@@ -4,6 +4,8 @@
 #include "Buildables/FGBuildableStorage.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -16,7 +18,10 @@
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
 #include "FGTimeSubsystem.h"
+#include "FGWaterVolume.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/Base64.h"
 #include "Registry/ModContentRegistry.h"
 #include "Resources/FGItemDescriptor.h"
 
@@ -407,6 +412,154 @@ namespace
 		Clock->SetDaySeconds(static_cast<float>(Hours * 3600));
 		return FString();
 	}
+
+	/** Loads the land around one place, as a player there would. The class is found by its name, the game may not have it. */
+	TWeakObjectPtr<AActor> Scout;
+	uint64 ScoutMoved = 0;
+
+	void SendScout(UWorld* World, const FVector& Place)
+	{
+		if (!Scout.IsValid() || Scout->GetWorld() != World)
+		{
+			UClass* Class = FindObject<UClass>(nullptr, TEXT("/Script/Engine.WorldPartitionStreamingSourceComponent"));
+			AActor* Actor = Class ? World->SpawnActor<AActor>() : nullptr;
+			if (!Actor)
+			{
+				return;
+			}
+			USceneComponent* Root = NewObject<USceneComponent>(Actor);
+			Actor->SetRootComponent(Root);
+			Root->RegisterComponent();
+			Actor->SetActorLocation(Place);
+			NewObject<UActorComponent>(Actor, Class)->RegisterComponent();
+			Scout = Actor;
+			ScoutMoved = GFrameCounter;
+		}
+		else if (!Scout->GetActorLocation().Equals(Place, 1))
+		{
+			Scout->SetActorLocation(Place);
+			ScoutMoved = GFrameCounter;
+		}
+	}
+
+	bool ScoutReady()
+	{
+		if (!Scout.IsValid() || GFrameCounter < ScoutMoved + 10)
+		{
+			return false;
+		}
+		for (UActorComponent* Component : Scout->GetComponents())
+		{
+			UFunction* Function = Component ? Component->FindFunction(TEXT("IsStreamingCompleted")) : nullptr;
+			const FBoolProperty* Result = Function ? CastField<FBoolProperty>(Function->GetReturnProperty()) : nullptr;
+			if (Result && Function->ParmsSize <= 64)
+			{
+				uint8 Values[64] = {};
+				Component->ProcessEvent(Function, Values);
+				return Result->GetPropertyValue_InContainer(Values);
+			}
+		}
+		return false;
+	}
+
+	/** The land, not what is built or grows on it. */
+	bool IsLand(const FHitResult& Hit)
+	{
+		const AActor* Actor = Hit.GetActor();
+		const UPrimitiveComponent* Component = Hit.GetComponent();
+		if (!Actor || !Component || Component->GetCollisionResponseToChannel(ECC_Visibility) != ECR_Block || Actor->IsA<AFGBuildable>() || Actor->IsA<APawn>())
+		{
+			return false;
+		}
+		const FString Class = Actor->GetClass()->GetName();
+		return !Class.Contains(TEXT("AbstractInstance")) && !Class.Contains(TEXT("Foliage")) && !Class.StartsWith(TEXT("Build_"));
+	}
+
+	FString Samples(const TArray<int16>& Values)
+	{
+		return FBase64::Encode(reinterpret_cast<const uint8*>(Values.GetData()), Values.Num() * sizeof(int16));
+	}
+
+	/** Heights of a square of land and of the water above it, in tenths of a metre. -32768 is not known. */
+	FString Terrain(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		bool bStop = false, bLoad = false, bNow = false;
+		In.TryGetBoolField(TEXT("stop"), bStop);
+		In.TryGetBoolField(TEXT("load"), bLoad);
+		In.TryGetBoolField(TEXT("now"), bNow);
+		if (bStop)
+		{
+			if (Scout.IsValid())
+			{
+				Scout->Destroy();
+			}
+			return FString();
+		}
+		double X = 0, Y = 0;
+		const int32 Size = Whole(In, TEXT("size"), 0), Step = Whole(In, TEXT("step"), 0);
+		if (!In.TryGetNumberField(TEXT("x"), X) || !In.TryGetNumberField(TEXT("y"), Y) || Size < 1 || Size > 64 || Step < 50 || Step > 10000 || !(FMath::Abs(X) < 1e6) || !(FMath::Abs(Y) < 1e6))
+		{
+			return TEXT("bad_request");
+		}
+		if (bLoad)
+		{
+			SendScout(World, FVector(X + Size * Step / 2, Y + Size * Step / 2, 10000));
+			if (!bNow && !ScoutReady())
+			{
+				Out.SetBoolField(TEXT("ready"), false);
+				return FString();
+			}
+		}
+		const FBox Square(FVector(X, Y, -1e6), FVector(X + Size * Step, Y + Size * Step, 1e6));
+		TArray<TPair<AFGWaterVolume*, double>> Waters;
+		for (TActorIterator<AFGWaterVolume> It(World); It; ++It)
+		{
+			const FBox Box = It->GetComponentsBoundingBox(true);
+			if (Box.IsValid && Box.Intersect(Square))
+			{
+				Waters.Emplace(*It, Box.Max.Z);
+			}
+		}
+		TArray<int16> Heights, Levels;
+		Heights.Init(MIN_int16, Size * Size);
+		Levels.Init(MIN_int16, Size * Size);
+		FCollisionQueryParams Params(FName(TEXT("FactoryAdminTerrain")), false);
+		for (int32 Index = 0; Index < Size * Size; ++Index)
+		{
+			const FVector2D At(X + Index % Size * Step, Y + Index / Size * Step);
+			double Ground = -1e6;
+			for (int32 Try = 0; Try < 24; ++Try) // what is in the way is passed over, also for the next samples
+			{
+				FHitResult Hit;
+				if (!World->LineTraceSingleByObjectType(Hit, FVector(At, 250000), FVector(At, -100000), FCollisionObjectQueryParams(ECC_WorldStatic), Params))
+				{
+					break;
+				}
+				if (IsLand(Hit))
+				{
+					Ground = Hit.ImpactPoint.Z;
+					Heights[Index] = static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Ground / 10), -32000, 32000));
+					break;
+				}
+				if (!Hit.GetComponent())
+				{
+					break;
+				}
+				Params.AddIgnoredComponent(Hit.GetComponent());
+			}
+			for (const TPair<AFGWaterVolume*, double>& Water : Waters)
+			{
+				if (Water.Value > Ground && Water.Key->EncompassesPoint(FVector(At, Water.Value - 10)))
+				{
+					Levels[Index] = FMath::Max(Levels[Index], static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Water.Value / 10), -32000, 32000)));
+				}
+			}
+		}
+		Out.SetBoolField(TEXT("ready"), true);
+		Out.SetStringField(TEXT("height"), Samples(Heights));
+		Out.SetStringField(TEXT("water"), Samples(Levels));
+		return FString();
+	}
 }
 
 FString LiveActions::Run(const FJsonObject& In, FJsonObject& Out)
@@ -414,7 +567,7 @@ FString LiveActions::Run(const FJsonObject& In, FJsonObject& Out)
 	static const TMap<FString, FAction> Actions = {
 		{TEXT("state"), &State}, {TEXT("items"), &Items}, {TEXT("inventory"), &Inventory}, {TEXT("give"), &Give}, {TEXT("take"), &Take},
 		{TEXT("teleport"), &Teleport}, {TEXT("heal"), &Heal}, {TEXT("dismantle"), &Dismantle}, {TEXT("schematics"), &Schematics},
-		{TEXT("unlock"), &Unlock}, {TEXT("coupons"), &Coupons}, {TEXT("time"), &Time},
+		{TEXT("unlock"), &Unlock}, {TEXT("coupons"), &Coupons}, {TEXT("time"), &Time}, {TEXT("terrain"), &Terrain},
 	};
 	const FAction* Action = Actions.Find(Text(In, TEXT("action")));
 	if (!Action)

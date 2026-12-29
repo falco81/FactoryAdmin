@@ -2,9 +2,11 @@
 
 A mod for the dedicated server which lets FactoryAdmin change the running game: give and take items, look into inventories of
 players and storages, teleport and heal players, take buildings down, unlock schematics, add coupons, set the time of day.
+Since version 0.2.0 it also measures the landscape for the map and the 3D view, because a saved game does not contain it.
 
 **State:** it compiles for the Linux server with SML 3.12.1. FactoryAdmin 1.4.0 installs it, connects to it and shows whether it
-answers. The controls for items, players and buildings in the web interface are not there yet.
+answers. The controls are on the page **Editor** of FactoryAdmin 1.5.0, and in the menus of players
+and of things on the map.
 
 This guide goes from an empty Windows computer to a server with the mod and players who can join. The programs are installed
 once. After an update of the game only [the last part](#after-an-update-of-the-game) is repeated.
@@ -100,7 +102,7 @@ folder. The editor does not have to be started.
 1. Make a folder for the project. Its path may have spaces but no accents, and shorter is better, for example `C:\Modding`. If the
    folder is synchronised by OneDrive or a similar service, exclude it.
 2. Save [build.ps1](https://raw.githubusercontent.com/falco81/FactoryAdmin/main/mod/build.ps1) into it (right-click, *Save as*).
-3. Open a command prompt in that folder and check the programs. Nothing is downloaded or built:
+3. Open a command prompt in that folder and check the programs. Nothing is built yet:
 
    ```bat
    powershell -ExecutionPolicy Bypass -File build.ps1 -CheckOnly
@@ -176,7 +178,7 @@ server with mods. Players on PlayStation and Xbox cannot have it, so they cannot
   3. upload the new `result\FactoryAdminLive.zip` on the page **Updates**
   4. players update the mod loader in the Mod Manager
 
-The script takes its own newest version, the newest source of the mod and the newest mod loader by itself, and builds only what has
+The script starts by taking its own newest version from GitHub, then it takes the newest source of the mod and the newest mod loader by itself, and builds only what has
 changed. If the game has moved to another engine or another Wwise, it stops and says which version to install. A larger update can
 also need changes in the source of the mod, then the build fails until they are made. Another version of the mod loader can be
 chosen with `-Sml v3.12.1`.

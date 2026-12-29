@@ -19,10 +19,11 @@ const ICONS = {
   world: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', eye: 'M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M3 3l18 18M10 6.200A9.500 9.500 0 0 1 12 6c6.500 0 10 6 10 6a17 17 0 0 1-3 3.600M6.500 7.500C3.500 9.300 2 12 2 12s3.500 6 10 6c1.700 0 3.200-.4 4.500-1', more: 'M5 12h.01M12 12h.01M19 12h.01', pause: 'M8 5v14M16 5v14', play: 'M7 5l12 7-12 7z',
   chat: 'M4 5h16v11H10l-5 4v-4H4z', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', console: 'M3 5h18v14H3zM7 9.500l3 2.5-3 2.500M12.5 15H17',
   quick: 'M13 3 5 14h6l-1 7 8-11h-6z', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', unlock: 'M6 11h12v9H6zM8.500 11V7.500a3.500 3.500 0 0 1 6.800-1.200', restart: 'M19 12a7 7 0 1 1-2.200-5.100M19 4v4.500h-4.500', close: 'M6 6l12 12M18 6 6 18', swap: 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4', widen: 'M9 6l-6 6 6 6M15 6l6 6-6 6', narrow: 'M4 6l6 6-6 6M20 6l-6 6 6 6', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', unfull: 'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5',
+  editor: 'M4 20l1-4.500L16 4.500a2 2 0 0 1 3 0l.5.500a2 2 0 0 1 0 3L8.500 19zM14 6.500l3.500 3.500',
   mods: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9', up: 'M12 19V6M6.500 11.500 12 6l5.500 5.500', down: 'M12 5v13M6.500 12.500 12 18l5.500-5.500',
   records: 'M6 3h9l4 4v14H6zM9 11h7M9 14.500h7M9 18h4', admins: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4', updates: 'M12 4v11M7.500 10.500 12 15l4.500-4.500M4 19h16', menu: 'M4 7h16M4 12h16M4 17h16', theme: 'M20 14.500A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.500z', out: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9'
 };
-const VIEWS = ['overview', 'status', 'live', 'players', 'factory', 'world', 'chat', 'messages', 'rules', 'settings', 'mods', 'blueprints', 'saves', 'backups', 'console', 'records', 'admins', 'updates'];
+const VIEWS = ['overview', 'status', 'live', 'players', 'factory', 'world', 'editor', 'chat', 'messages', 'rules', 'settings', 'mods', 'blueprints', 'saves', 'backups', 'console', 'records', 'admins', 'updates'];
 
 /* ---- helpers ---- */
 function h(tag, props, ...kids) {
@@ -175,11 +176,23 @@ function keyText(key, id) {
     h('button', {class: 'icon', type: 'button', title: label, 'aria-label': label, 'aria-pressed': String(full), 'data-focus': 'kf' + id, onclick: () => { if (!fullKeys.delete(id)) fullKeys.add(id); drawView(); }}, icon(full ? 'eyeoff' : 'eye')),
     copyButton(() => key, 'kc' + id, 'copy_key'));
 }
-/** Passwords of the game can be changed, but the game never tells them. */
+/** The game never tells its passwords. FactoryAdmin knows those that were set or entered here. */
+function gameSecret(name, label) {
+  const state = S.secrets && S.secrets[name], g = S.game;
+  const enter = async () => {
+    const r = await ask({title: t(label), help: t('secret_enter_help'), ok: t('save'), fields: passwordField('password', 'password', {required: true, maxlength: '128'})});
+    if (r) { await api('secret', {name, value: r.password, known: true}); toast(t('password_saved')); await loadSecrets(); drawView(); }
+  };
+  const change = button(t('change'), act(async () => { await changeSecret(name, label); await loadSecrets(); drawView(); }), 'small', {disabled: !g.connected, 'data-focus': 'chg-' + label});
+  if (state === 'known') return [secretText('game-' + name, async () => { try { return (await api('secret?name=' + name)).value; } catch (e) { if (e.code === 'secret_changed') { await loadSecrets(); drawView(); } throw e; } }), change];
+  if (state === 'unknown') return [h('span', {class: 'secret grow'}, h('span', {class: 'soft', title: t('secret_unknown_help')}, t('secret_unknown')), button(t('secret_enter'), act(enter), 'small', {disabled: !g.connected, title: t('secret_unknown_help'), 'data-focus': 'ent-' + name})), change];
+  return [h('span', {class: 'soft'}, state === 'none' ? t('not_set') : '–'), change];
+}
+async function loadSecrets() { try { S.secrets = S.game.connected ? await api('secret') : null; } catch (e) { S.secrets = null; } }
 async function changeSecret(name, label) {
   const r = await ask({title: t(label), help: t(name === 'admin' ? 'admin_secret_help' : 'game_password_help'), ok: t('save'), check: samePasswords, fields: [passwordField('password', 'new_password', {maxlength: '128', autocomplete: 'new-password'}), passwordField('repeat', 'repeat_password', {maxlength: '128', autocomplete: 'new-password'})]});
   if (!r) return;
-  await api('secret', {name, value: r.password, repeat: r.repeat});
+  await api('secret', {name, value: r.password, repeat: r.repeat}); delete S.shown['game-' + name];
   toast(t('password_saved'));
 }
 async function renameServer() {
@@ -344,9 +357,9 @@ function refreshView() {
 }
 async function loadView() {
   const v = S.view, need = {
-    overview: async () => { const [s, f, hs] = await Promise.all([api('service'), api('factory'), api('history?hours=' + S.hours)]); S.service = s; S.factory = f; S.history = hs; },
+    overview: async () => { const [s, f, hs] = await Promise.all([api('service'), api('factory'), api('history?hours=' + S.hours), loadSecrets()]); S.service = s; S.factory = f; S.history = hs; },
     players: loadPlayers, settings: loadSettings, chat: loadChat, quick: loadChat, factory: loadFactory, world: loadWorld, live: async () => { drawLive(); },
-    saves: async () => { S.saves = await api('saves'); }, blueprints: loadBlueprints, admins: async () => { S.admins = await api('admins'); }, records: loadRecords, updates: loadUpdate, backups: loadBackups, status: loadStatus, messages: loadMessages, rules: loadRules, mods: loadMods
+    saves: async () => { S.saves = await api('saves'); }, blueprints: loadBlueprints, admins: async () => { S.admins = await api('admins'); }, records: loadRecords, updates: loadUpdate, backups: loadBackups, status: loadStatus, messages: loadMessages, rules: loadRules, mods: loadMods, editor: loadEditor
   }[v];
   if (!need) return;
   await need();
@@ -454,7 +467,7 @@ PAGES.overview = () => {
           g.version ? fact('version', g.version) : null, g.connected ? [fact('players_online', `${Math.max(S.clients.length, g.players)} / ${g.limit || '–'}`), g.running && g.tick ? fact('st_speed', t('st_speed_of', fixed(g.tick, 1), fixed((S.status || {}).expected || 30, 0))) : null] : null),
         g.missing ? null : h('div', {class: 'row'}, up ? [button(t('restart'), act(() => service('restart')), '', {disabled: S.busy, 'data-focus': 'restart'}), button(t('stop'), act(() => service('stop')), 'bad', {disabled: S.busy, 'data-focus': 'stop'})] : button(t('start'), act(() => service('start')), 'go', {disabled: S.busy || !S.service})),
         g.connected && g.running ? h('div', {class: 'row'}, saveButton()) : null)),
-      h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('connection'))), h('dl', {class: 'pad secrets'}, [['server_name', g.server || '–', renameServer], ['client_secret', '', () => changeSecret('client', 'client_secret')], ['admin_secret', '', () => changeSecret('admin', 'admin_secret')]].map(([l, v, fn]) => [h('dt', {}, t(l)), h('dd', {}, h('span', {class: 'hidden-value'}, v), button(t('change'), act(fn), 'small', {disabled: !g.connected, 'data-focus': 'chg-' + l}))]))),
+      h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('connection'))), h('dl', {class: 'pad secrets'}, h('dt', {}, t('server_name')), h('dd', {}, h('span', {class: 'hidden-value'}, g.server || '–'), button(t('change'), act(renameServer), 'small', {disabled: !g.connected, 'data-focus': 'chg-server_name'})), ['client', 'admin'].map((n) => [h('dt', {}, t(n + '_secret')), h('dd', {}, gameSecret(n, n + '_secret'))]))),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {}, t('players'))), S.clients.length ? h('div', {class: 'pad stack', style: {gap: '8px'}}, S.clients.map((c) => h('div', {class: 'row', oncontextmenu: contextMenu(() => playerItems(c))}, h('b', {class: 'grow'}, nameTag(c.tag), c.name), h('span', {class: 'soft'}, c.since ? ago(c.since) : ''), more(() => playerItems(c), 'pm' + c.id)))) : h('div', {class: 'empty'}, t('no_players')))))];
 };
 
@@ -503,7 +516,7 @@ const players = {
 };
 /** The tag of a role in front of a name. */
 const nameTag = (tag) => (tag ? h('span', {class: 'name-tag'}, tag + ' ') : null);
-const playerItems = (c) => [c.name, [t('write'), () => players.write(c), '', !S.game.script], c.placed ? [t('show_on_map'), () => showOnMap(c.x, c.y, c.z)] : false,
+const playerItems = (c) => [c.name, [t('write'), () => players.write(c), '', !S.game.script], c.placed ? [t('show_on_map'), () => watchPlayer(c)] : false, ...editItems(c),
   c.key ? [t('pl_open'), () => pickPerson(c.key)] : false, c.account ? [t('copy_account'), () => copyText(c.account)] : false, c.ip ? [t('copy_address'), () => copyText(c.ip)] : false, null, [t('kick'), () => players.kick(c), 'bad', !c.ip], [t('ban'), () => players.ban(c), 'bad', !c.ip]];
 
 /* ---- chat ---- */
@@ -543,6 +556,7 @@ function drawLiveBar() {
   const bar = $('live-bar'); if (!bar || bar.contains(document.activeElement)) return;
   bar.replaceChildren(h('h2', {}, t('live')), h('span', {class: 'soft grow', id: 'map-state'}, mapState()), mapFindBox(),
     button(G3.on ? t('d2') : t('d3'), () => set3D(!G3.on), 'small' + (G3.on ? '' : ' go'), {title: t('d3_help')}),
+    button([icon('players'), h('span', {}, t('kind_player') + (placedPlayers().length ? ` (${placedPlayers().length})` : ''))], playersMenu, 'small with-icon', {'aria-haspopup': 'true', 'data-focus': 'map-players'}),
     button([icon('layers'), h('span', {}, t('map_layers'))], (e) => mapLayers(e), 'small with-icon', {'aria-haspopup': 'true'}),
     button([icon('admins'), h('span', {}, t('pn_title'))], togglePanel, 'small with-icon ' + (S.over ? '' : 'go'), {title: 'Alt+Q', 'aria-pressed': String(!!S.over)}), S.game.script ? button(t('live_message'), act(liveMessage), 'small') : '', button(t('map_refresh'), act(refreshMap), 'small', {disabled: !S.game.running}), button(t('fullscreen'), toggleFull, 'small'));
   if (S.over) sizePanel();

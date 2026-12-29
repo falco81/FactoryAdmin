@@ -31,6 +31,7 @@ const (
 	saveObjectFlags  = 49
 	saveLevelVersion = 51
 	saveVersionData  = 53
+	saveNewBuiltBy   = 57
 	ue5FullTagTypes  = 1012
 
 	chunkTag     = 0x9E2A83C1
@@ -630,12 +631,36 @@ func (r *worldReader) object(o *objectHead, raw []byte, version, ue5 int) {
 	}
 }
 
-// light reads the parts that the game keeps in one list, such as foundations and walls.
+// light reads the parts that the game keeps in one list, such as foundations and walls. Satisfactory 1.2 writes
+// who has built them in another way than the versions before. The form is told by the version of the save, but
+// when it does not fit exactly, the others are tried, as thousands of parts would be lost by one wrong byte.
 func (r *worldReader) light(p *props, version int) {
 	kind := 1
 	if version >= saveLightVersion {
 		kind = p.i32()
 	}
+	forms := []int{0}
+	if kind >= 3 {
+		if forms = []int{5, 2, 0}; version < saveNewBuiltBy {
+			forms = []int{2, 5, 0}
+		}
+	}
+	best := []thing{}
+	for _, by := range forms {
+		q := &props{bin: bin{b: p.b[p.at:]}, full: p.full}
+		l := q.lightParts(kind, by)
+		if len(l) >= len(best) {
+			best = l
+		}
+		if !q.bad {
+			best = l
+			break
+		}
+	}
+	r.w.Light = append(r.w.Light, best...)
+}
+
+func (p *props) lightParts(kind, builtBy int) (out []thing) {
 	for n := p.i32(); n > 0 && !p.bad; n-- {
 		class := shortName(p.ref())
 		for m := p.i32(); m > 0 && !p.bad; m-- {
@@ -657,15 +682,13 @@ func (r *worldReader) light(p *props, version int) {
 					t.Long = n
 				}
 			}
-			if kind >= 3 {
-				p.u8()
-				p.take(p.i32())
-			}
+			p.take(builtBy)
 			if !p.bad {
-				r.w.Light = append(r.w.Light, t)
+				out = append(out, t)
 			}
 		}
 	}
+	return out
 }
 
 /* ---- properties ---- */

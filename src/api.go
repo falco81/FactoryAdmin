@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -32,6 +33,9 @@ type server struct {
 	gameUpdates updates
 	factory     factory
 	scene       sceneCache
+	editMu      sync.Mutex
+	land        land
+	editSaved   time.Time
 	status      status
 	backups     backups
 	messages    messages
@@ -94,9 +98,9 @@ func (s *server) routes() http.Handler {
 		"GET /api/history": s.getHistory, "GET /api/audit": s.getAudit, "GET /api/log": s.getLog,
 		"GET /api/service": s.getService, "POST /api/service": s.postService, "POST /api/console": s.postConsole,
 		"POST /api/action": s.postAction, "GET /api/bans": s.getBans, "POST /api/connect": s.postConnect,
-		"GET /api/settings": s.getSettings, "POST /api/settings": s.postSetting, "POST /api/secret": s.postSecret,
+		"GET /api/settings": s.getSettings, "POST /api/settings": s.postSetting, "GET /api/secret": s.getSecret, "GET /api/terrain": s.getTerrain, "GET /api/terrain/state": s.getTerrainState, "POST /api/terrain": s.postTerrain, "POST /api/secret": s.postSecret,
 		"GET /api/saves": s.getSaves, "POST /api/saves": s.postSave, "GET /api/saves/file": s.downloadSave, "PUT /api/saves/file": s.uploadSave,
-		"GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap, "GET /api/scene": s.getScene,
+		"GET /api/editor": s.getEditor, "POST /api/editor": s.postEditor, "GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap, "GET /api/scene": s.getScene,
 		"GET /api/live": s.getLive, "GET /api/map/picture": s.getMapPicture, "PUT /api/map/picture": s.putMapPicture, "POST /api/map/picture": s.dropMapPicture,
 		"GET /api/blueprints": s.getBlueprints, "POST /api/blueprints": s.postBlueprint, "GET /api/blueprints/file": s.downloadBlueprint, "PUT /api/blueprints/file": s.uploadBlueprint,
 		"GET /api/mods": s.getMods, "POST /api/mods": s.postMods, "GET /api/mods/catalogue": s.getModCatalogue, "GET /api/mods/one": s.getMod, "GET /api/mods/live": s.getLiveReason, "GET /api/mods/information": s.getCatalogueState, "POST /api/mods/information": s.postCatalogueState,
@@ -194,9 +198,12 @@ func (s *server) postConnect(w http.ResponseWriter, r *http.Request, a *Admin) {
 		if err = s.game.claim(r.Context(), in.Name, in.Password); err == nil {
 			s.db.setOption("server_name", in.Name)
 			s.game.setName(in.Name)
+			s.remember("admin", in.Password)
 		}
 	case "password":
-		err = s.game.signIn(r.Context(), in.Password)
+		if err = s.game.signIn(r.Context(), in.Password); err == nil {
+			s.remember("admin", in.Password)
+		}
 	case "token":
 		err = s.game.useToken(r.Context(), strings.TrimSpace(in.Token))
 	default:

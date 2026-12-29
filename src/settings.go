@@ -321,13 +321,16 @@ func (s *server) applyManaged(ctx context.Context) {
 	}
 }
 
-// postSecret changes the name and the passwords of the server. The game never tells the passwords.
+// postSecret changes the name and the passwords of the server. The game never tells the passwords, see secret.go.
 func (s *server) postSecret(w http.ResponseWriter, r *http.Request, a *Admin) {
-	var in struct{ Name, Value, Repeat string }
+	var in struct {
+		Name, Value, Repeat string
+		Known               bool // it is set already, only keep it
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Name != "name" && in.Value != in.Repeat {
+	if in.Name != "name" && !in.Known && in.Value != in.Repeat {
 		fail(w, http.StatusBadRequest, "passwords_differ")
 		return
 	}
@@ -338,6 +341,22 @@ func (s *server) postSecret(w http.ResponseWriter, r *http.Request, a *Admin) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 	defer cancel()
 	var err error
+	if in.Known {
+		if secretLevels[in.Name] == "" || in.Value == "" {
+			fail(w, http.StatusBadRequest, "bad_request")
+			return
+		}
+		if err = s.checkSecret(ctx, in.Name, in.Value); err == nil {
+			err = s.keepSecret(in.Name, in.Value)
+		}
+		if err != nil {
+			oops(w, err)
+			return
+		}
+		s.log(a, "keep_secret", "%s", in.Name)
+		reply(w, ok)
+		return
+	}
 	switch in.Name {
 	case "name":
 		if in.Value = cleanText(in.Value); in.Value == "" {
@@ -349,7 +368,9 @@ func (s *server) postSecret(w http.ResponseWriter, r *http.Request, a *Admin) {
 			s.game.setName(in.Value)
 		}
 	case "client":
-		err = s.game.call(ctx, "SetClientPassword", map[string]string{"password": in.Value}, nil)
+		if err = s.game.call(ctx, "SetClientPassword", map[string]string{"password": in.Value}, nil); err == nil {
+			s.remember("client", in.Value)
+		}
 	case "admin":
 		if len(in.Value) < 4 {
 			fail(w, http.StatusBadRequest, "game_password_short")
@@ -358,6 +379,7 @@ func (s *server) postSecret(w http.ResponseWriter, r *http.Request, a *Admin) {
 		var l loginAnswer
 		// The game wants a token that is to stay valid with the new password.
 		if err = s.game.call(ctx, "SetAdminPassword", map[string]string{"password": in.Value, "authenticationToken": s.game.currentToken()}, &l); err == nil {
+			s.remember("admin", in.Value)
 			err = s.game.signIn(ctx, in.Value)
 		}
 	default:

@@ -57,6 +57,7 @@ type GameInfo struct {
 	Tick      float64 `json:"tick"`
 	Script    bool    `json:"script"`  // live data and chat work
 	LiveMod   string  `json:"liveMod"` // if they do not: restart or silent when the mod is installed
+	Editor    bool    `json:"editor"`  // the own mod answers
 	Loads     int     `json:"loads"`
 	Loading   string  `json:"loading"` // the save or new game being loaded, the API is silent meanwhile
 }
@@ -107,6 +108,7 @@ type Game struct {
 	frmByWeb bool   // the port of the game does not know the mod, its web server does
 	frmLast  string // why live data do not work
 	liveMod  func() string
+	editor   func(context.Context) bool
 	tagOf    func(key string) string
 	loading  loading
 	sent     []string // own messages that come back in the chat of the game
@@ -593,11 +595,12 @@ func (g *Game) poll(ctx context.Context) {
 	}
 	if n.Connected {
 		n.Script, n.LiveMod = g.probe(ctx, old), ""
+		n.Editor = n.Running && g.editor != nil && g.editor(ctx)
 		if !n.Script && g.liveMod != nil {
 			n.LiveMod = g.liveMod()
 		}
 	} else {
-		n.Script, n.Paused, n.Players = false, false, 0
+		n.Script, n.Editor, n.Paused, n.Players = false, false, false, 0
 	}
 	g.mu.Lock()
 	n.Server, n.Version = g.info.Server, g.info.Version

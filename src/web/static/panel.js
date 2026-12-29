@@ -3,7 +3,7 @@
  * A panel beside the map. It shows the same pages as the rest of the interface, so
  * everything works here too, and starts with a page of what is needed most often. While it is
  * open, S.over is true and S.view is the page inside. */
-const PANEL_GROUPS = [['quick', 'overview', 'status'], ['players', 'factory', 'world', 'chat'], ['messages', 'rules', 'settings', 'mods', 'blueprints', 'saves'], ['backups', 'console', 'records', 'admins', 'updates']];
+const PANEL_GROUPS = [['quick', 'overview', 'status'], ['players', 'factory', 'world', 'editor', 'chat'], ['messages', 'rules', 'settings', 'mods', 'blueprints', 'saves'], ['backups', 'console', 'records', 'admins', 'updates']];
 const PANEL_MIN = 400;
 const panelWish = (() => { try { return {width: 640, left: false, wide: false, ...JSON.parse(localStorage.getItem('panel') || '{}')}; } catch (e) { return {width: 640, left: false, wide: false}; } })();
 const keepWish = () => { try { localStorage.setItem('panel', JSON.stringify(panelWish)); } catch (e) { /* optional */ } };
@@ -97,7 +97,7 @@ PAGES.quick = () => {
   const tile = (name, label, fn, cls, off) => h('button', {type: 'button', class: 'do ' + (cls || ''), 'data-focus': 'do-' + name, disabled: !!off, onclick: act(fn)}, icon(name), h('span', {}, label));
   const tool = (name, label, fn, id, cls) => h('button', {type: 'button', class: 'icon ' + (cls || ''), title: label, 'aria-label': label, 'data-focus': 'q' + name + id, onclick: act(fn)}, icon(name));
   const player = (c) => h('li', {oncontextmenu: contextMenu(() => playerItems(c))}, h('i', {class: 'livery none'}), h('div', {class: 'who'}, h('b', {}, nameTag(c.tag), c.name), h('span', {class: 'soft'}, c.placed ? placeText(c) : c.since ? ago(c.since) : '')),
-    h('div', {class: 'acts'}, g.script ? tool('chat', t('write'), () => players.write(c), c.id) : null, c.placed ? tool('target', t('show_on_map'), () => showOnMap(c.x, c.y), c.id) : null, tool('out', t('kick'), () => players.kick(c), c.id, 'bad'), more(() => playerItems(c), 'qp' + c.id)));
+    h('div', {class: 'acts'}, g.script ? tool('chat', t('write'), () => players.write(c), c.id) : null, c.placed ? tool('target', t('show_on_map'), () => watchPlayer(c), c.id) : null, tool('out', t('kick'), () => players.kick(c), c.id, 'bad'), more(() => playerItems(c), 'qp' + c.id)));
   return [offlineNote(), h('div', {class: 'quick'},
     h('div', {class: 'dos'}, tile('saves', t('save_now'), saveNow, '', !on), tile('messages', t('live_message'), liveMessage, '', !g.script), tile('factory', t('pn_power'), async () => { S.factoryTab = 'power'; go('factory'); }, '', !on), tile('backups', t('pn_backup'), () => go('backups')), tile('world', t('pn_newgame'), () => go('saves'), '', !up), tile('restart', t('restart'), () => service('restart'), 'bad', S.busy || g.missing)),
     on ? h('section', {class: 'sheet'}, h('dl', {class: 'pad facts'}, [['session', g.session], ['played', played(g.duration)], ['m_tier', String(g.tier)], ['st_speed', g.paused ? t('paused') : g.tick ? t('st_speed_of', fixed(g.tick, 1), 30) : '–']].map(([k, v]) => [h('dt', {}, t(k)), h('dd', {}, v)]))) : null,
