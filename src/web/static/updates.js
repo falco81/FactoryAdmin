@@ -11,7 +11,8 @@ const productOf = (kind) => (kind === 'game' ? S.update.game : kind === 'mods' ?
 const modUpdatesFound = () => { const f = S.update && S.update.mods.found; return (f && f.mods) || []; };
 const updateRunning = (kind) => !!(S.update && productOf(kind).job && !['done', 'failed'].includes(productOf(kind).job.state));
 const foundIn = (p) => (p.found && (p.found.releases || p.found.games)) || [];
-const updatesFound = () => (S.update ? foundIn(S.update).length + foundIn(S.update.game).length : 0);
+/** Another branch of the game is an offer, not an update. */
+const updatesFound = () => (S.update ? foundIn(S.update).length + foundIn(S.update.game).filter((r) => r.version === S.update.game.branch).length : 0);
 let updateTimer = null;
 async function loadUpdate() {
   S.update = await api('update');

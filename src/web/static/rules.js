@@ -2,7 +2,22 @@
 /* Rules of the server: words for players and rules that the server keeps by itself. */
 
 const RULE_GROUPS = ['care', 'players', 'chat', 'votes', 'events', 'words'];
-async function loadRules() { S.rules = await api('rules'); }
+async function loadRules() {
+  const [r, o] = await Promise.all([api('rules'), S.game.connected ? api('settings').catch(() => null) : null]);
+  S.rules = r; S.rulesPause = o && {...o.values, ...o.waiting}['FG.DSAutoPause'];
+}
+/** The game itself stops when nobody plays, unless its own setting says otherwise. */
+const alwaysOn = () => String(S.rulesPause).toLowerCase() === 'false';
+async function switchAlways(on) {
+  if (on && !await ask({title: t('gr_always_ask'), help: t('gr_always_warn'), ok: t('gr_on_ok')})) { drawView(); return; }
+  try { await autoPause(!on); } finally { await loadRules(); drawView(); }
+}
+function alwaysRow() {
+  if (!S.rulesPause) return null;
+  const on = alwaysOn(), name = t('gr_always');
+  return h('div', {class: 'rule flat' + (on ? ' on' : '')}, toggle(on, name, withValue(switchAlways), 'gr-always'),
+    h('div', {class: 'grow rule-main'}, h('b', {}, name), h('div', {class: 'rule-text'}, t(on ? 'gr_always_on' : 'gr_always_off'))));
+}
 async function rulesDo(body) {
   try { await api('rules', body); } finally { await loadRules(); drawView(); }
 }
@@ -98,8 +113,8 @@ function ownRow(o, i, all) {
 PAGES.rules = () => {
   const head = [header(t('rules')), offlineNote(), scriptNote('rules_need_mod')], R = S.rules;
   if (!R) return [...head, h('div', {class: 'empty'}, t('loading'))];
-  const group = (g) => h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {class: 'grow'}, t('grg_' + g)), h('span', {class: 'soft'}, t('rules_on', R.rules.filter((r) => r.group === g && r.on).length, R.rules.filter((r) => r.group === g).length))),
-    h('p', {class: 'pad soft hint'}, t('grh_' + g)), R.rules.filter((r) => r.group === g).map(ruleRow));
+  const group = (g) => h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {class: 'grow'}, t('grg_' + g)), h('span', {class: 'soft'}, t('rules_on', R.rules.filter((r) => r.group === g && r.on).length + (g === 'care' && S.rulesPause && alwaysOn() ? 1 : 0), R.rules.filter((r) => r.group === g).length + (g === 'care' && S.rulesPause ? 1 : 0)))),
+    h('p', {class: 'pad soft hint'}, t('grh_' + g)), g === 'care' ? alwaysRow() : null, R.rules.filter((r) => r.group === g).map(ruleRow));
   return [...head, h('p', {class: 'soft', style: {margin: '0 0 18px', maxWidth: '80ch'}}, t('gr_intro')), h('div', {class: 'split'},
     h('div', {class: 'stack'}, RULE_GROUPS.map((g) => [group(g), g === 'events' ? [contestSheet(), nextGameSheet()] : null]),
       h('section', {class: 'sheet'}, h('div', {class: 'title'}, h('h2', {class: 'grow'}, t('gr_own')), button(t('gr_own_add'), act(() => changeOwn(-1)), 'small go', {'data-focus': 'grown'})), h('p', {class: 'pad soft hint'}, t(R.own.length ? 'gr_own_help' : 'gr_own_none')), R.own.map(ownRow))),

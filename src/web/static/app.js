@@ -230,8 +230,8 @@ const EVENTS = {
     if (other) peopleChanged();
     refreshTop(); if (S.view === 'live' || S.over) { drawLiveBar(); mapClients(); }
     if (was.connected !== S.game.connected || was.reachable !== S.game.reachable || was.token !== S.game.token || was.loading !== S.game.loading) { loadView().catch(() => {}); drawView(); return; }
-    if (was.loads !== S.game.loads || was.script !== S.game.script) loadView().catch(() => {});
-    if (['overview', 'quick'].includes(S.view) || S.view === 'players' && other || was.script !== S.game.script) refreshView();
+    if (was.loads !== S.game.loads || was.script !== S.game.script || was.liveMod !== S.game.liveMod) loadView().catch(() => {});
+    if (['overview', 'quick'].includes(S.view) || S.view === 'players' && other || was.script !== S.game.script || was.liveMod !== S.game.liveMod) refreshView();
   },
   world() { mapChanged(); if (['world', 'factory', 'overview'].includes(S.view)) loadView().catch(() => {}); },
   mods() { if (S.view === 'mods') loadMods().then(() => { if (S.view === 'mods') refreshView(); }).catch(() => {}); },
@@ -295,7 +295,7 @@ let topKey = '';
 function refreshTop() {
   const top = $('top');
   if (!top) return;
-  const g = S.game, state = S.online && g.loading ? ['paused', 'loading_short'] : !S.online || !g.connected ? ['off', g.reachable ? 'not_signed' : 'offline'] : !g.running ? ['paused', 'no_session'] : g.paused ? ['paused', 'paused'] : ['', 'running'];
+  const g = S.game, state = S.online && g.loading ? ['paused', 'loading_short'] : !S.online || !g.connected ? ['off', g.reachable ? 'not_signed' : 'offline'] : !g.running ? ['paused', 'no_session'] : g.paused ? ['paused', g.players ? 'paused' : 'paused_empty'] : ['', 'running'];
   const key = JSON.stringify([LANG, state, g.server, S.view, S.unread, S.clients.length, updatesFound(), !!(S.backups && S.backups.problem), !!S.over]);
   if (key === topKey && top.firstChild) { for (const id of ['clock', 'panel-clock']) if ($(id)) $(id).textContent = played(g.running ? g.duration : null); return; }
   topKey = key;
@@ -366,6 +366,7 @@ function offlineNote() {
 function scriptNote(text) {
   const g = S.game;
   if (!g.connected || !g.running || g.script) return null;
+  if (g.liveMod) return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t('live_mod_' + g.liveMod)), button(t('restart'), act(() => service('restart')), 'go', {disabled: S.busy, 'data-focus': 'mod-again'}));
   return h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, t(text || 'live_mod_help')), button(t('live_mod_on'), act(liveModOn), 'go', {'data-focus': 'mod-on'}));
 }
 async function liveModOn() {

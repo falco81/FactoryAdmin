@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.3 (2026-12-29)
+
+* Live data turn on again. Ficsit Remote Monitoring 1.5 has to be in `Mods/GameFeatures`, but FactoryAdmin put it right into
+  `Mods`, so the game never started it. Mods are now installed where they belong, and those already installed are moved with
+  the next restart of the game from FactoryAdmin
+* When the mod is installed but does not answer, the pages say so and offer a restart instead of installing it again
+* Chat and control of machines work with the new settings of Ficsit Remote Monitoring, or say what to turn on in the game
+* The number at Updates no longer counts the offer of the experimental version of the game
+* Server rules have a new switch: the game runs all the time, even when nobody plays
+* The state of the server says that the game is paused because nobody plays
+
 ## 1.0.2 (2026-12-29)
 
 * While a save or a new game is being loaded, the interface says so. It no longer reports a lost connection with an error,

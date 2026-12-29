@@ -26,13 +26,15 @@ import (
 
 // Mods from ficsit.app, the catalogue of the modding community. A mod for the server is a ZIP file
 // for the target LinuxServer, unpacked into FactoryGame/Mods/REFERENCE. The game reads mods only
-// when it starts. Therefore changes are prepared aside and put in place while the game is stopped.
+// when it starts. Mods marked as GameFeature belong into FactoryGame/Mods/GameFeatures/REFERENCE.
+// Therefore changes are prepared aside and put in place while the game is stopped.
 
 const (
 	catalogueAPI  = "https://api.ficsit.app"
 	modTarget     = "LinuxServer"
 	liveMod       = "FicsitRemoteMonitoring"
 	loaderMod     = "SML"
+	featureMods   = "GameFeatures" // the game starts mods with GameFeature only from this directory in Mods
 	maxModPackage = 2 << 30
 	modsOption    = "mods_wanted"
 )
@@ -55,6 +57,8 @@ type installedMod struct {
 	Both      bool   `json:"both"` // players need it too
 	Needs     []need `json:"needs"`
 	Size      int64  `json:"size"`
+	place     string // where in the directory of mods it belongs
+	at        string // and where it is
 }
 
 type need struct {
@@ -124,6 +128,7 @@ type uplugin struct {
 	GameVersion             string
 	RequiredOnRemote        *bool
 	AcceptsAnyRemoteVersion bool
+	GameFeature             bool
 	Plugins                 []struct {
 		Name          string
 		SemVersion    string
@@ -141,6 +146,14 @@ func readPlugin(b []byte) (*uplugin, error) {
 	return p, err
 }
 
+// modPlace is the place of a mod in the directory of mods.
+func modPlace(ref string, p *uplugin) string {
+	if p.GameFeature {
+		return filepath.Join(featureMods, ref)
+	}
+	return ref
+}
+
 func describe(ref string, p *uplugin) installedMod {
 	x := installedMod{Reference: ref, Name: cmp.Or(p.FriendlyName, ref), Version: cmp.Or(p.SemVersion, p.VersionName), Text: p.Description, Author: p.CreatedBy, Both: p.RequiredOnRemote == nil || *p.RequiredOnRemote, Needs: []need{}}
 	for _, d := range p.Plugins {
@@ -153,12 +166,18 @@ func describe(ref string, p *uplugin) installedMod {
 
 func installedIn(dir string) []installedMod {
 	out := []installedMod{}
-	es, _ := os.ReadDir(dir)
-	for _, e := range es {
-		if !e.IsDir() || !modReference.MatchString(e.Name()) {
-			continue
+	places := []string{}
+	for _, sub := range []string{"", featureMods} {
+		es, _ := os.ReadDir(filepath.Join(dir, sub))
+		for _, e := range es {
+			if e.IsDir() && modReference.MatchString(e.Name()) {
+				places = append(places, filepath.Join(sub, e.Name()))
+			}
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name(), e.Name()+".uplugin"))
+	}
+	for _, at := range places {
+		ref := filepath.Base(at)
+		b, err := os.ReadFile(filepath.Join(dir, at, ref+".uplugin"))
 		if err != nil {
 			continue
 		}
@@ -166,8 +185,9 @@ func installedIn(dir string) []installedMod {
 		if err != nil {
 			continue
 		}
-		x := describe(e.Name(), p)
-		filepath.WalkDir(filepath.Join(dir, e.Name()), func(_ string, d os.DirEntry, err error) error {
+		x := describe(ref, p)
+		x.place, x.at = modPlace(ref, p), at
+		filepath.WalkDir(filepath.Join(dir, at), func(_ string, d os.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
 				if i, err := d.Info(); err == nil {
 					x.Size += i.Size()
@@ -183,9 +203,46 @@ func installedIn(dir string) []installedMod {
 
 func (m *mods) waiting() bool { _, err := os.Stat(filepath.Join(m.next(), "ready")); return err == nil }
 
+// misplaced are mods that the game does not start, because they are in a wrong directory. Up to 1.0.2
+// all mods were put right into Mods.
+func misplaced(list []installedMod) (out []installedMod) {
+	for _, x := range list {
+		if x.at != x.place {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func putRight(dir string) error {
+	for _, x := range misplaced(installedIn(dir)) {
+		from, to := filepath.Join(dir, x.at), filepath.Join(dir, x.place)
+		if _, err := os.Stat(to); err == nil { // the right one is there as well
+			if err := os.RemoveAll(from); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0755); err != nil {
+			return err
+		}
+		if err := os.Rename(from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // writePending puts prepared mods in place. The game must be stopped.
 func (m *mods) writePending() error {
-	if !m.waiting() || m.srv.serviceActive() {
+	if m.srv.serviceActive() {
+		return nil
+	}
+	return errors.Join(m.usePrepared(), putRight(m.dir()))
+}
+
+func (m *mods) usePrepared() error {
+	if !m.waiting() {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(m.dir()), 0755); err != nil {
@@ -627,13 +684,13 @@ func (m *mods) prepare(ctx context.Context, want []wantedMod) error {
 			return err
 		}
 		m.step("unpack", c.ref+" "+c.v.Version, 0, 0)
-		if err := unpackMod(pkg, c.ref, filepath.Join(to, c.ref)); err != nil {
+		if err := unpackMod(pkg, c.ref, to); err != nil {
 			return updateFail("mod_damaged", fmt.Errorf("%s: %w", c.ref, err))
 		}
 	}
 	for _, w := range want { // uploaded ones are kept in the store
 		if w.Own && !w.Off {
-			if err := unpackMod(filepath.Join(m.store(), "own", w.Reference+".zip"), w.Reference, filepath.Join(to, w.Reference)); err != nil {
+			if err := unpackMod(filepath.Join(m.store(), "own", w.Reference+".zip"), w.Reference, to); err != nil {
 				return updateFail("mod_damaged", fmt.Errorf("%s: %w", w.Reference, err))
 			}
 		}
@@ -720,13 +777,27 @@ func (m *mods) fetch(ctx context.Context, ref, v, link, hash string, size int64)
 	return p, nil
 }
 
-// unpackMod unpacks a package. It must hold REFERENCE.uplugin at its top.
-func unpackMod(pkg, ref, to string) error {
+// unpackMod unpacks a package to its place in a directory of mods. It must hold REFERENCE.uplugin at its top.
+func unpackMod(pkg, ref, dir string) error {
 	z, err := zip.OpenReader(pkg)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
+	f, err := z.Open(ref + ".uplugin")
+	if err != nil {
+		return fmt.Errorf("%s.uplugin is missing", ref)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	f.Close()
+	if err != nil {
+		return err
+	}
+	p, err := readPlugin(b)
+	if err != nil {
+		return fmt.Errorf("%s.uplugin: %w", ref, err)
+	}
+	to := filepath.Join(dir, modPlace(ref, p))
 	if err := os.MkdirAll(to, 0755); err != nil {
 		return err
 	}
@@ -735,7 +806,7 @@ func unpackMod(pkg, ref, to string) error {
 		return err
 	}
 	defer root.Close()
-	total, plugin := int64(0), false
+	total := int64(0)
 	for _, f := range z.File {
 		name := strings.ReplaceAll(f.Name, `\`, "/")
 		if strings.HasSuffix(name, "/") {
@@ -744,7 +815,6 @@ func unpackMod(pkg, ref, to string) error {
 		if !filepath.IsLocal(name) || !f.Mode().IsRegular() {
 			return fmt.Errorf("unexpected file %q", f.Name)
 		}
-		plugin = plugin || name == ref+".uplugin"
 		if d := filepath.Dir(name); d != "." {
 			if err := root.MkdirAll(d, 0755); err != nil {
 				return err
@@ -768,10 +838,25 @@ func unpackMod(pkg, ref, to string) error {
 			return errors.New("the package is too large")
 		}
 	}
-	if !plugin {
-		return fmt.Errorf("%s.uplugin is missing", ref)
-	}
 	return nil
+}
+
+// liveState tells why the mod with live data does not answer: it is not here (empty), it waits for a
+// restart, or it is silent.
+func (m *mods) liveState() string {
+	at := func(p string) bool { return isFile(filepath.Join(m.dir(), p, liveMod, liveMod+".uplugin")) }
+	switch {
+	case at(featureMods):
+		return "silent"
+	case at(""):
+		if x := misplaced(installedIn(m.dir())); slices.ContainsFunc(x, func(y installedMod) bool { return y.Reference == liveMod }) {
+			return "restart"
+		}
+		return "silent"
+	case isFile(filepath.Join(m.next(), "ready")) && slices.ContainsFunc(m.wanted(), func(w wantedMod) bool { return w.Reference == liveMod && !w.Off }):
+		return "restart"
+	}
+	return ""
 }
 
 /* ---- updates ---- */

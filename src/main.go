@@ -198,6 +198,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	}
 	s.game.onChat = s.recordChat
 	s.game.onClient = func(c Client) { s.arrived(ctx, c) }
+	s.game.liveMod = s.mods.liveState
 	s.game.onReady = func() { s.applyManaged(ctx) }
 	go s.game.run(ctx)
 	go s.hub.stateLoop(ctx, s.game.snapshot)

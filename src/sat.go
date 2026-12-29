@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -54,7 +55,8 @@ type GameInfo struct {
 	Phase     string  `json:"phase"`
 	Duration  int     `json:"duration"` // seconds played in this session
 	Tick      float64 `json:"tick"`
-	Script    bool    `json:"script"` // live data and chat work
+	Script    bool    `json:"script"`  // live data and chat work
+	LiveMod   string  `json:"liveMod"` // if they do not: restart or silent when the mod is installed
 	Loads     int     `json:"loads"`
 	Loading   string  `json:"loading"` // the save or new game being loaded, the API is silent meanwhile
 }
@@ -100,6 +102,8 @@ type Game struct {
 	nextID  uint32
 	token   string
 	frmAuth string
+	frmPort string
+	liveMod func() string
 	loading loading
 	sent    []string // own messages that come back in the chat of the game
 	lastMsg float64
@@ -150,20 +154,20 @@ func (g *Game) setToken(t string) error {
 
 /* ---- calls ---- */
 
-func (g *Game) request(ctx context.Context, contentType string, body io.Reader, auth bool) (*http.Response, error) {
+func (g *Game) request(ctx context.Context, contentType string, body io.Reader, auth bool, frm ...string) (*http.Response, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+g.cfg.GameAddr+"/api/v1", body)
 	if err != nil {
 		return nil, err
 	}
 	r.Header.Set("Content-Type", contentType)
 	g.mu.RLock()
-	token, frm := g.token, g.frmAuth
+	token := g.token
 	g.mu.RUnlock()
 	if auth && token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
-	if frm != "" {
-		r.Header["X-FRM-Authorization"] = []string{frm}
+	if len(frm) > 0 {
+		r.Header[frmHeader] = frm[:1]
 	}
 	res, err := g.web.Do(r)
 	if err != nil {
@@ -231,11 +235,64 @@ func (g *Game) frm(ctx context.Context, endpoint string, data, out any) error {
 	if err != nil {
 		return err
 	}
-	res, err := g.request(ctx, "application/json", bytes.NewReader(b), true)
+	g.mu.RLock()
+	key := g.frmAuth
+	g.mu.RUnlock()
+	ask := func(key string) error {
+		res, err := g.request(ctx, "application/json", bytes.NewReader(b), true, key)
+		if err != nil {
+			return err
+		}
+		return decodeAnswer(res, out)
+	}
+	err = ask(key)
+	if data == nil || !refused(err) {
+		return err
+	}
+	// Changes need the token. Version 1.5.6 of the mod never tells it to the part behind the port of the
+	// game, which then compares the header with an empty text.
+	if key != "" {
+		if err = ask(""); !refused(err) {
+			return err
+		}
+	}
+	return g.frmWeb(ctx, endpoint, key, data, out)
+}
+
+const frmHeader = "X-FRM-Authorization"
+
+func refused(err error) bool {
+	var a *apiError
+	return errors.As(err, &a) && (a.code == "unauthorized" || a.code == "http_401")
+}
+
+// frmWeb asks the web server of the mod, which is there only when it is switched on in its settings.
+func (g *Game) frmWeb(ctx context.Context, endpoint, key string, data, out any) error {
+	b, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	return decodeAnswer(res, out)
+	g.mu.RLock()
+	port := cmp.Or(g.frmPort, "8080")
+	g.mu.RUnlock()
+	host, _, err := net.SplitHostPort(g.cfg.GameAddr)
+	if err != nil {
+		return err
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+net.JoinHostPort(host, port)+"/"+endpoint, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header[frmHeader] = []string{key}
+	res, err := g.web.Do(r)
+	if err != nil {
+		return codeError("live_locked")
+	}
+	if err = decodeAnswer(res, out); refused(err) {
+		return codeError("live_locked")
+	}
+	return err
 }
 
 var errNoLive = codeError("live_off")
@@ -474,7 +531,10 @@ func (g *Game) poll(ctx context.Context) {
 		}
 	}
 	if n.Connected {
-		n.Script = g.probe(ctx, old)
+		n.Script, n.LiveMod = g.probe(ctx, old), ""
+		if !n.Script && g.liveMod != nil {
+			n.LiveMod = g.liveMod()
+		}
 	} else {
 		n.Script, n.Paused, n.Players = false, false, 0
 	}
@@ -491,17 +551,36 @@ func (g *Game) poll(ctx context.Context) {
 	}
 }
 
-var frmToken = regexp.MustCompile(`(?i)"authentication_token"\s*:\s*"([^"]+)"`)
+var (
+	frmToken    = regexp.MustCompile(`(?i)"authentication_token"\s*:\s*"([^"]+)"`) // up to 1.4
+	frmNewToken = regexp.MustCompile(`FicsitRemoteMonitoring\.Server\.uWS\.AuthenticationToken"?\s*,\s*"?([^",)\s]+)`)
+	frmNewPort  = regexp.MustCompile(`FicsitRemoteMonitoring\.Server\.uWS\.Port"?\s*,\s*"?(\d{1,5})`)
+)
+
+// frmSettings reads the token and the port of the web server of the mod.
+func (g *Game) frmSettings() {
+	key, port := "", ""
+	if b, err := os.ReadFile(filepath.Join(g.cfg.GameDir, "FactoryGame/Configs/FicsitRemoteMonitoring/WebServer.cfg")); err == nil {
+		if m := frmToken.FindSubmatch(b); m != nil {
+			key = string(m[1])
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(g.cfg.GameDir, "FactoryGame/Saved/Config/LinuxServer/GameUserSettings.ini")); err == nil {
+		if m := frmNewToken.FindSubmatch(b); m != nil {
+			key = string(m[1])
+		}
+		if m := frmNewPort.FindSubmatch(b); m != nil {
+			port = string(m[1])
+		}
+	}
+	g.mu.Lock()
+	g.frmAuth, g.frmPort = key, port
+	g.mu.Unlock()
+}
 
 // probe finds out whether Ficsit Remote Monitoring answers.
 func (g *Game) probe(ctx context.Context, old GameInfo) bool {
-	if b, err := os.ReadFile(filepath.Join(g.cfg.GameDir, "FactoryGame/Configs/FicsitRemoteMonitoring/WebServer.cfg")); err == nil {
-		if m := frmToken.FindSubmatch(b); m != nil {
-			g.mu.Lock()
-			g.frmAuth = string(m[1])
-			g.mu.Unlock()
-		}
-	}
+	g.frmSettings()
 	var players []struct {
 		Name     string
 		Online   bool
