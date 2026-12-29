@@ -1238,7 +1238,7 @@ namespace
 	/** Heights of a square of land and of the water above it, in tenths of a metre. -32768 is not known. */
 	FString Terrain(UWorld* World, const FJsonObject& In, FJsonObject& Out)
 	{
-		bool bStop = false, bLoad = false, bNow = false;
+		bool bStop = false, bLoad = false, bNow = false, bWhole = false;
 		In.TryGetBoolField(TEXT("stop"), bStop);
 		In.TryGetBoolField(TEXT("load"), bLoad);
 		In.TryGetBoolField(TEXT("now"), bNow);
@@ -1268,6 +1268,7 @@ namespace
 				SendScout(World, FVector(X + Size * Step / 2, Y + Size * Step / 2, 10000), 0);
 			}
 			const bool bComplete = ScoutReady();
+			bWhole = bComplete;
 			Out.SetBoolField(TEXT("area"), bArea);
 			Out.SetBoolField(TEXT("complete"), bComplete);
 			if (!bNow && !bComplete)
@@ -1330,19 +1331,21 @@ namespace
 					Levels[Index] = FMath::Max(Levels[Index], static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Level / 10), -32000, 32000)));
 				}
 			}
-			for (const FSheet* Sheet : Near)
+			// Such a picture also lies over dry valleys, where the game hides it. It is only believed where there is no ground at all, as in the sea.
+			for (const FSheet* Sheet : bWhole && Ground < -9e5 ? Near : TArray<const FSheet*>())
 			{
 				const FTransform& Transform = Sheet->Component->GetComponentTransform();
 				const FVector Middle = Sheet->Box.GetCenter();
 				const double Level = Sheet->Around.GetCenter().Z;
 				const FVector Local = Transform.InverseTransformPosition(FVector(At, Level));
-				if (Level > Ground && Sheet->Box.IsInsideXY(FVector(Local.X, Local.Y, Middle.Z)))
+				if (Sheet->Box.IsInsideXY(FVector(Local.X, Local.Y, Middle.Z)))
 				{
 					Levels[Index] = FMath::Max(Levels[Index], static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Level / 10), -32000, 32000)));
 				}
 			}
 		}
 		Out.SetBoolField(TEXT("ready"), true);
+		Out.SetBoolField(TEXT("sure"), true); // water that is not told here does not exist
 		Out.SetStringField(TEXT("height"), Samples(Heights));
 		Out.SetStringField(TEXT("water"), Samples(Levels));
 		return FString();

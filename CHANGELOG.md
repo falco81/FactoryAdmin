@@ -1,5 +1,15 @@
 # Changes
 
+## 1.6.1 (2026-12-29)
+
+Build FactoryAdmin Live 0.3.1 with `mod/build.ps1` and upload it on the page **Updates**, then use **Measure the whole map**.
+
+* Pictures of items and buildings were white, because the modding project has only empty ones. The script takes them out of the game installed
+  on the same computer now. White pictures from before are removed, names are shown until the new ones come
+* The map showed water in dry valleys. FactoryAdmin Live 0.3.0 took every surface with a name like water for water, also where the game hides it.
+  Pieces of the map with water are measured once more, and water that is not there any more disappears
+* Powers of a player have their own line on the card of the player, only the role is next to the name
+
 ## 1.6.0 (2026-12-29)
 
 Most of this needs FactoryAdmin Live 0.3.0. Build it with `mod/build.ps1` and upload it on the page **Updates**.

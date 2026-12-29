@@ -210,6 +210,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	go s.watchUpdates(ctx)
 	go s.backups.watch(ctx)
 	go s.land.watch(ctx)
+	go s.mods.dropBlank()
 	go s.messages.watch(ctx)
 	go s.rules.watch(ctx)
 	go s.history.watch(ctx)

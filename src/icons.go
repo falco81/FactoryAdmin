@@ -58,6 +58,40 @@ func smaller(src image.Image, side int) image.Image {
 	return out
 }
 
+// blank finds pictures with nothing in them. The modding project of the game has only white ones.
+func blank(p image.Image) bool {
+	b := p.Bounds()
+	r, g, bl, a := p.At(b.Min.X, b.Min.Y).RGBA()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if r2, g2, b2, a2 := p.At(x, y).RGBA(); r2 != r || g2 != g || b2 != bl || a2 != a {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// dropBlank removes pictures that an older version took although there was nothing in them.
+func (m *mods) dropBlank() {
+	list, _ := filepath.Glob(filepath.Join(m.icons(), "*.png"))
+	for _, name := range list {
+		f, err := os.Open(name)
+		if err != nil {
+			return
+		}
+		p, err := png.Decode(f)
+		f.Close()
+		if err == nil && !blank(p) {
+			return // the package had real pictures
+		}
+	}
+	if len(list) > 0 {
+		log.Printf("icons: %d pictures of the game are empty and were removed", len(list))
+		os.RemoveAll(m.icons())
+	}
+}
+
 func readIcon(f *zip.File) ([]byte, error) {
 	in, err := f.Open()
 	if err != nil {
@@ -78,6 +112,9 @@ func readIcon(f *zip.File) ([]byte, error) {
 	p, err := png.Decode(bytes.NewReader(b))
 	if err != nil {
 		return nil, err
+	}
+	if blank(p) {
+		return nil, errors.New("the picture is empty")
 	}
 	var out bytes.Buffer
 	err = png.Encode(&out, smaller(p, iconSide))
@@ -136,6 +173,9 @@ func (m *mods) takeIcons(pkg string) (int, error) {
 			continue
 		}
 		out[class] = name
+	}
+	if len(out) == 0 {
+		return 0, nil
 	}
 	j, _ := json.Marshal(out)
 	if err := os.WriteFile(filepath.Join(tmp, iconMap), j, 0644); err != nil {

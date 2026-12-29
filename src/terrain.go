@@ -33,7 +33,8 @@ const (
 	landY     = -30 * landTile * landStep
 	landNone  = math.MinInt16 // not measured; other values are tenths of a metre
 	landFile  = "/var/lib/FactoryAdmin/mods/terrain.gz"
-	landMark  = "FALAND1\n"
+	landMark  = "FALAND2\n"
+	landOld   = "FALAND1\n" // may have water in dry valleys, from FactoryAdmin Live 0.3.0
 	landQueue = "/var/lib/FactoryAdmin/mods/terrain-queue.json"
 	landBlock = 4     // pieces along each side of what the mod loads at once
 	landReach = 40000 // centimetres around the middle of a block, a little more than to its corners
@@ -79,7 +80,7 @@ func (l *land) read(in io.Reader) error {
 		return err
 	}
 	mark := make([]byte, len(landMark))
-	if _, err := io.ReadFull(z, mark); err != nil || string(mark) != landMark {
+	if _, err := io.ReadFull(z, mark); err != nil || string(mark) != landMark && string(mark) != landOld {
 		return errors.New("the measured land is damaged")
 	}
 	for _, v := range []any{l.height, l.water, l.tiles} {
@@ -87,7 +88,25 @@ func (l *land) read(in io.Reader) error {
 			return err
 		}
 	}
+	if string(mark) == landOld {
+		for tile, state := range l.tiles {
+			if state == tileDone && l.flooded(tile) {
+				l.tiles[tile] = tilePart
+			}
+		}
+	}
 	return nil
+}
+
+// flooded tells whether a piece has water over known land.
+func (l *land) flooded(tile int) bool {
+	for i := range landTile * landTile {
+		at := (tile/landTiles*landTile+i/landTile)*landSide + tile%landTiles*landTile + i%landTile
+		if l.water[at] != landNone && l.height[at] != landNone {
+			return true
+		}
+	}
+	return false
 }
 
 // bytes is what the file and the browser get: heights, then water, as int16, then the states of pieces. The file has a mark before it.
@@ -105,12 +124,19 @@ func (l *land) bytes(file bool) []byte {
 }
 
 // merge puts a measured piece in its place. What is known is not forgotten when the land is not loaded any more.
-func (l *land) merge(tile int, height, water []int16, whole, doubt bool) (changed bool) {
+// Water is only taken away by a mod that is sure of it and has loaded everything there.
+func (l *land) merge(tile int, height, water []int16, whole, doubt, sure bool) (changed bool) {
 	missing := false
 	for i := range height {
 		at := (tile/landTiles*landTile+i/landTile)*landSide + tile%landTiles*landTile + i%landTile
 		if water[i] != landNone && l.water[at] != water[i] { // also where there is no bottom, as at the edges of the world
 			l.water[at], changed = water[i], true
+		} else if water[i] == landNone && l.water[at] != landNone && height[i] != landNone {
+			if sure && whole {
+				l.water[at], changed = landNone, true
+			} else {
+				doubt = true
+			}
 		}
 		if height[i] == landNone {
 			missing = missing || l.height[at] == landNone
@@ -119,7 +145,7 @@ func (l *land) merge(tile int, height, water []int16, whole, doubt bool) (change
 		}
 	}
 	state := byte(tileDone)
-	if missing && !whole || doubt {
+	if missing && !whole || doubt || !sure && l.flooded(tile) {
 		state = tilePart
 	}
 	if state > l.tiles[tile] {
@@ -180,6 +206,7 @@ func (l *land) measure(ctx context.Context, tile int, load, now bool) (ready boo
 		Ready         bool
 		Area          *bool
 		Complete      bool
+		Sure          bool // since 0.3.1
 		Height, Water string
 	}
 	x, y := (landX+tile%landTiles*landTile*landStep)*100, (landY+tile/landTiles*landTile*landStep)*100
@@ -208,7 +235,7 @@ func (l *land) measure(ctx context.Context, tile int, load, now bool) (ready boo
 		return false, err
 	}
 	l.mu.Lock()
-	l.merge(tile, h, w, load && (!now || out.Complete), load && now && !out.Complete)
+	l.merge(tile, h, w, load && (!now || out.Complete), load && now && !out.Complete, out.Sure)
 	l.tried[tile] = time.Now()
 	l.mu.Unlock()
 	return true, nil
@@ -278,7 +305,7 @@ func (l *land) join(o *land) {
 				if o.height[n] != landNone {
 					l.height[n] = o.height[n]
 				}
-				if o.water[n] != landNone {
+				if o.water[n] != landNone || state == tileDone {
 					l.water[n] = o.water[n]
 				}
 			}

@@ -69,6 +69,7 @@ func TestIcons(t *testing.T) {
 	for i := range picture.Pix {
 		picture.Pix[i] = 200
 	}
+	picture.Set(255, 511, color.White)
 	var b bytes.Buffer
 	png.Encode(&b, picture)
 	pack := func(files map[string]string) string {
@@ -84,6 +85,20 @@ func TestIcons(t *testing.T) {
 		return p
 	}
 	m := &mods{}
+	var white bytes.Buffer
+	empty := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for i := range empty.Pix {
+		empty.Pix[i] = 255
+	}
+	png.Encode(&white, empty)
+	if n, err := m.takeIcons(pack(map[string]string{"icons/a.png": white.String(), "icons/icons.json": `{"Desc_A":"a.png"}`})); n != 0 || err != nil || isFile(filepath.Join(m.icons(), iconMap)) {
+		t.Fatalf("white pictures are taken: %d %v", n, err)
+	}
+	os.MkdirAll(m.icons(), 0755)
+	os.WriteFile(filepath.Join(m.icons(), "a.png"), white.Bytes(), 0644)
+	if m.dropBlank(); isFile(filepath.Join(m.icons(), "a.png")) {
+		t.Fatal("old white pictures stay")
+	}
 	n, err := m.takeIcons(pack(map[string]string{"icons/a.png": b.String(), "icons/bad.png": "no", "icons/icons.json": `{"Desc_A":"a.png","Desc_B":"a.png","Desc_C":"bad.png","Desc_D":"../../a.png","Desc_E":"none.png","Desc_F":"bad.png"}`}))
 	if err != nil || n != 2 {
 		t.Fatalf("%d %v", n, err)
@@ -100,6 +115,7 @@ func TestIcons(t *testing.T) {
 	if c := color.NRGBAModel.Convert(small.At(5, 5)).(color.NRGBA); c.R < 198 || c.R > 202 || c.A < 198 || c.A > 202 {
 		t.Errorf("colour %v", c)
 	}
+	m.dropBlank()
 	if n, err := m.takeIcons(pack(map[string]string{"x": "y"})); n != 0 || err != nil || !isFile(filepath.Join(m.icons(), "a.png")) {
 		t.Errorf("a package without pictures: %d %v", n, err)
 	}

@@ -136,10 +136,17 @@ It builds the editor, then the mod for the Linux server. On a fast computer it t
 hours. Warnings about *Unreachable code*, *deprecated* and *Gather required* come from the project and are harmless, and so are
 letters written one under another.
 
-After the mod it takes the pictures of items, buildings and unlocks out of the modding project, once for every version of the mod loader.
-The engine prepares the project for it, so the first time can take long. The pictures go only into your package and to your server,
-they belong to the game and are not in this repository. When this step fails, the mod is still built and FactoryAdmin shows names without
-pictures. Its log is `result\3-icons.log`.
+After the mod it takes the pictures of items, buildings and unlocks out of the **game installed on the same computer**, from Steam or
+Epic Games, and once more after every update of the game. If the script does not find the game, give it the folder:
+
+```bat
+powershell -ExecutionPolicy Bypass -File build.ps1 -Game "D:\Games\Satisfactory"
+```
+
+The program for it is in `mod/pictures`. It reads the files of the game with [CUE4Parse](https://github.com/FabianFG/CUE4Parse) and needs
+.NET 10. If you do not have it, the script downloads it from Microsoft into the folder of the project. The pictures go only into your
+package and to your server, they belong to the game and are not in this repository. When this step fails, the mod is still built and
+FactoryAdmin shows names without pictures. Its log is `result\3-icons.log`.
 
 At the end it says *Done*. The package is `result\FactoryAdminLive.zip`, the logs are next to it.
 
@@ -200,7 +207,7 @@ Do not delete the folder of the project, the engine, Visual Studio and Wwise, al
 | The folder cannot be used | Its path has accents or special characters, or it is the root of a drive |
 | *Action paths are longer than 260 characters* | Move the project into a folder with a shorter path |
 | The build fails | The script names the log to look into or to send. Logs contain the name of your Windows account in paths |
-| There are no pictures | Look into `result\3-icons.log`. The next run tries it again |
+| There are no pictures | The game has to be installed on the computer with the script, or give its folder with `-Game`. The log is `result\3-icons.log`, the next run tries it again |
 | The map shows water or land wrongly | Stand near it in the game, open the menu of that place on the map and choose **What is at this place?** |
 | *This build is for a newer version of the game* | Update the game server first, then upload the package again |
 | *There is no version for this server and game* | The catalogue does not have a fitting mod loader yet, or a mod is held at an old version on the page **Mods** |

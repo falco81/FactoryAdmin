@@ -1,7 +1,7 @@
 <#
 Builds the mod FactoryAdmin Live for the Linux dedicated server on Windows.
 
-    powershell -ExecutionPolicy Bypass -File build.ps1 [-Folder D:\Modding] [-Sml v3.12.1] [-CheckOnly]
+    powershell -ExecutionPolicy Bypass -File build.ps1 [-Folder D:\Modding] [-Sml v3.12.1] [-Game D:\Satisfactory] [-CheckOnly]
 
 It needs programs that you install by hand, see README.md next to this file. The script checks them first and says what is
 missing. It then downloads the modding project and the source of the mod next to itself, or into the given folder, builds
@@ -10,10 +10,13 @@ them and puts the result and the logs into the folder "result".
 Run it again after an update of the game or of the mod. It first takes its own newest version from GitHub, then the newest source of the mod and the
 newest Satisfactory Mod Loader (another one can be chosen with -Sml), and builds only what has changed. When the game has moved
 to another engine or another Wwise, it stops and says what to install.
+
+Pictures of items and buildings are taken out of the game installed on this computer. If it is not found, give its folder with -Game.
 #>
 param(
     [string]$Folder = '',
     [string]$Sml = '',
+    [string]$Game = '',
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -218,29 +221,94 @@ if (Invoke-Program "$engine\Engine\Build\BatchFiles\RunUAT.bat" $arguments $modL
 if (-not (Test-Path $zip)) { Stop-Build "The build ended without the file $zip. Send $modLog" }
 
 # ---- pictures of items and buildings ----
-# They come out of the modding project on this computer. They only have to be made again for another version of the project.
-# The mod works without them, so a failure here does not stop anything.
-$icons = "$Folder\icons"
-$iconsFor = "$icons\$SmlTag.done"
-$iconLog = "$Result\3-icons.log"
-if (-not (Test-Path $iconsFor)) {
-    Say 'Taking the pictures of items and buildings out of the project, it takes some minutes'
-    if (Test-Path $icons) { Remove-Item -Recurse -Force $icons }
-    New-Item -ItemType Directory -Force $icons, "$Project\Content\Python" | Out-Null
-    # The engine looks for the script here by its name, so that a space in the path does not matter.
-    Copy-Item -Force "$Source\mod\icons.py" "$Project\Content\Python\FactoryAdminIcons.py"
-    $env:FACTORYADMIN_ICONS = $icons
-    try {
-        Invoke-Program "$engine\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" @($Uproject, '-run=pythonscript', '-script=FactoryAdminIcons.py', '-EnablePlugins=PythonScriptPlugin', '-unattended', '-nop4', '-nosplash', '-nullrhi', '-stdout') $iconLog | Out-Null
-    } catch { Write-Host "$_" -ForegroundColor Yellow }
-    finally {
-        $env:FACTORYADMIN_ICONS = ''
-        Remove-Item -Force "$Project\Content\Python\FactoryAdminIcons.py" -ErrorAction SilentlyContinue
+# They come out of the game installed on this computer, the modding project has only white ones. They are made again for another
+# version of the game or of the project. The mod works without them, so a failure here does not stop anything.
+function Test-Game([string]$Path) { return $Path -and (Test-Path -LiteralPath "$Path\FactoryGame\Content\Paks\global.utoc") -and (Test-Path -LiteralPath "$Path\CommunityResources\FactoryGame.usmap") }
+
+function Find-Game {
+    $places = @()
+    if (Test-Path "$Folder\game.txt") { $places += (Get-Content "$Folder\game.txt" -TotalCount 1 -Encoding UTF8) }
+    $steam = @()
+    foreach ($key in 'HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKLM:\SOFTWARE\Valve\Steam') {
+        $entry = Get-ItemProperty $key -ErrorAction SilentlyContinue
+        foreach ($name in 'SteamPath', 'InstallPath') { if ($entry -and $entry.PSObject.Properties[$name]) { $steam += $entry.$name.Replace('/', '\') } }
     }
-    if (Test-Path "$icons\icons.json") { Set-Content -Encoding ASCII $iconsFor $SmlTag }
+    foreach ($root in @($steam)) {
+        $list = "$root\steamapps\libraryfolders.vdf"
+        if (Test-Path -LiteralPath $list) {
+            foreach ($found in [regex]::Matches([IO.File]::ReadAllText($list), '"path"\s+"([^"]+)"')) { $steam += $found.Groups[1].Value.Replace('\\', '\') }
+        }
+    }
+    foreach ($root in $steam) { $places += "$root\steamapps\common\Satisfactory" }
+    foreach ($file in Get-ChildItem "$env:ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item" -ErrorAction SilentlyContinue) {
+        try { $places += (Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName | ConvertFrom-Json).InstallLocation.Replace('/', '\') } catch { }
+    }
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -eq 'Fixed' -and $drive.IsReady) {
+            foreach ($path in 'SteamLibrary\steamapps\common\Satisfactory', 'Steam\steamapps\common\Satisfactory', 'Program Files (x86)\Steam\steamapps\common\Satisfactory', 'Program Files\Epic Games\SatisfactoryEarlyAccess', 'Program Files\Epic Games\Satisfactory', 'Epic Games\Satisfactory', 'Games\Satisfactory') { $places += $drive.Name + $path }
+        }
+    }
+    foreach ($place in $places) { if (Test-Game $place) { return $place } }
+    return ''
 }
+
+# The program that reads the files of the game needs .NET 10. If it is not installed, it is put into the folder of the project only.
+function Get-Dotnet {
+    $have = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($have) {
+        $kits = & $have.Source --list-sdks
+        if ($kits -match '^10\.') { return $have.Source }
+    }
+    $own = "$Folder\dotnet"
+    if (-not (Test-Path "$own\dotnet.exe") -or -not ((& "$own\dotnet.exe" --list-sdks) -match '^10\.')) {
+        Say 'Downloading .NET 10 into the folder of the project'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $installer = "$Folder\dotnet-install.ps1"
+        Invoke-WebRequest -UseBasicParsing 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installer
+        & $installer -Channel 10.0 -InstallDir $own -NoPath | Out-Host
+        Remove-Item $installer
+    }
+    return "$own\dotnet.exe"
+}
+
+$icons = "$Folder\icons"
+$iconsFor = "$icons\pictures.done"
+$iconLog = "$Result\3-icons.log"
+$noPictures = "Send $iconLog"
+$gameFolder = $Game.TrimEnd('\')
+if ($gameFolder -and -not (Test-Game $gameFolder)) { Write-Host "$gameFolder is not a folder of the game, looking for it elsewhere." -ForegroundColor Yellow; $gameFolder = '' }
+if (-not $gameFolder) { $gameFolder = Find-Game }
+if (-not $gameFolder) {
+    $noPictures = 'The game was not found on this computer. Run the script again with its folder: -Game "D:\Games\Satisfactory"'
+} else {
+    [IO.File]::WriteAllText("$Folder\game.txt", $gameFolder)
+    $data = Get-Item -LiteralPath "$gameFolder\FactoryGame\Content\Paks\global.utoc"
+    $tool = "$Source\mod\pictures"
+    $key = "$SmlTag $($data.Length) $($data.LastWriteTimeUtc.Ticks) $((Get-FileHash "$tool\Program.cs").Hash)"
+    if (-not (Test-Path $iconsFor) -or (Get-Content $iconsFor -TotalCount 1) -ne $key) {
+        try {
+            $dotnet = Get-Dotnet
+            Say "Taking the pictures of items and buildings out of the game in $gameFolder"
+            $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+            $env:DOTNET_NOLOGO = '1'
+            $new = "$Folder\icons.new"
+            if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+            $failed = Invoke-Program $dotnet @('build', "$tool\pictures.csproj", '-c', 'Release', '-o', "$Folder\pictures", '--artifacts-path', "$Folder\pictures\build", '--source', 'https://api.nuget.org/v3/index.json') $iconLog
+            if (-not $failed) { $failed = Invoke-Program $dotnet @("$Folder\pictures\pictures.dll", $gameFolder, "$Project\Content", $new) $iconLog }
+            if (-not $failed -and (Test-Path "$new\icons.json")) {
+                Set-Content -Encoding ASCII "$new\pictures.done" $key
+                if (Test-Path $icons) { Remove-Item -Recurse -Force $icons }
+                Move-Item $new $icons
+            }
+        } catch {
+            Write-Host "$_" -ForegroundColor Yellow
+            "$_" | Out-File -Append $iconLog
+        }
+    }
+}
+# Without the mark they are the white ones of an older version of this script.
 $pictures = @()
-if (Test-Path "$icons\icons.json") { $pictures = @(Get-ChildItem "$icons\*" -Include '*.png', 'icons.json') }
+if (Test-Path $iconsFor) { $pictures = @(Get-ChildItem "$icons\*" -Include '*.png', 'icons.json') }
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -268,5 +336,5 @@ Write-Host ''
 Write-Host "Done: $Result\$Mod.zip" -ForegroundColor Green
 Write-Host "FactoryAdmin Live $built" -ForegroundColor Green
 if ($pictures.Count) { Write-Host "Pictures of items and buildings: $($pictures.Count - 1)" -ForegroundColor Green }
-else { Write-Host "The pictures of items and buildings are missing, the mod works without them. Send $iconLog" -ForegroundColor Yellow }
+else { Write-Host "The pictures of items and buildings are missing, the mod works without them. $noPictures" -ForegroundColor Yellow }
 Write-Host "Built for Satisfactory Mod Loader $($loader.SemVersion). Upload it in FactoryAdmin on the page Updates, section FactoryAdmin Live."

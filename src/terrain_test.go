@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
+	"io"
 	"math"
 	"os"
 	"slices"
@@ -26,7 +28,7 @@ func TestLand(t *testing.T) {
 	if tileAt(landX*100-1, 0) != -1 || tileAt(0, 1e9) != -1 {
 		t.Fatal("outside of the map")
 	}
-	if !l.merge(at, h, w, false, false) || l.tiles[at] != tilePart || l.merge(at, h, w, false, false) {
+	if !l.merge(at, h, w, false, false, true) || l.tiles[at] != tilePart || l.merge(at, h, w, false, false, true) {
 		t.Fatal("first piece")
 	}
 	place := func(i int) int { return (landTile+i/landTile)*landSide + 2*landTile + i%landTile }
@@ -34,7 +36,7 @@ func TestLand(t *testing.T) {
 		t.Fatal("wrong place")
 	}
 	h[5], h[6] = 77, landNone // the land is loaded elsewhere now
-	if !l.merge(at, h, w, false, false) || l.tiles[at] != tileDone || l.height[place(5)] != 77 || l.height[place(6)] != 6 {
+	if !l.merge(at, h, w, false, false, true) || l.tiles[at] != tileDone || l.height[place(5)] != 77 || l.height[place(6)] != 6 {
 		t.Fatal("what was known is lost")
 	}
 	b := l.bytes(true)
@@ -47,7 +49,7 @@ func TestLand(t *testing.T) {
 		t.Fatal("a damaged file is accepted")
 	}
 	h[6] = 6
-	if l.merge(at, h, w, true, false); !l.merge(at+1, h, w, false, true) || l.tiles[at+1] != tilePart {
+	if l.merge(at, h, w, true, false, true); !l.merge(at+1, h, w, false, true, true) || l.tiles[at+1] != tilePart {
 		t.Fatal("a piece that was not loaded completely is taken for a good one")
 	}
 	if blockOf(at) != 0 || blockOf(landTiles*9+13) != landTiles*8+12 {
@@ -92,8 +94,34 @@ func TestLand(t *testing.T) {
 	sea := &land{}
 	sea.empty()
 	none := slices.Repeat([]int16{landNone}, landTile*landTile)
-	if !sea.merge(at, none, h, true, false) || sea.water[place(40)] != 40 || sea.height[place(40)] != landNone || sea.tiles[at] != tileDone {
+	if !sea.merge(at, none, h, true, false, true) || sea.water[place(40)] != 40 || sea.height[place(40)] != landNone || sea.tiles[at] != tileDone {
 		t.Fatal("water without a bottom is lost")
+	}
+	// water over land from an older mod is doubted, and only a complete measuring takes it away
+	flood := &land{}
+	flood.empty()
+	flood.merge(at, h, h, true, false, false)
+	if flood.tiles[at] != tilePart {
+		t.Fatal("an old mod is believed")
+	}
+	flood.tiles[at] = tileDone
+	b = flood.bytes(false)
+	z, _ := gzip.NewReader(bytes.NewReader(b))
+	raw, _ := io.ReadAll(z)
+	var pack bytes.Buffer
+	gz := gzip.NewWriter(&pack)
+	gz.Write(append([]byte(landOld), raw...))
+	gz.Close()
+	back := &land{}
+	back.empty()
+	if err := back.read(&pack); err != nil || back.tiles[at] != tilePart {
+		t.Fatal("old water is not measured again", err)
+	}
+	if back.merge(at, h, none, false, false, true); back.water[place(40)] != 40 || back.tiles[at] != tilePart {
+		t.Fatal("water is lost without loading the land")
+	}
+	if !back.merge(at, h, none, true, false, true) || back.water[place(40)] != landNone || back.tiles[at] != tileDone {
+		t.Fatal("water stays in a dry valley")
 	}
 	clear(l.tiles)
 	c := []Client{{Placed: true, X: landX*100 + 1, Y: landY*100 + 1}}
