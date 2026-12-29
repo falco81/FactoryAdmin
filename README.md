@@ -156,7 +156,8 @@ that somebody looks at are downloaded. The server needs access to `api.ficsit.ap
 ## Backups
 
 One file holds the database of FactoryAdmin, its configuration, the configuration of the game, the running game, other saves,
-blueprints, settings of mods and mods of your own. It is locked with your password in the format of `openssl enc`, so it can be
+blueprints, mods with their settings, the measured landscape and your picture of the map. Only the programs, the HTTPS certificate
+and the firewall are not in it. Mods are put back when the game has the same build as in the backup. The file is locked with your password in the format of `openssl enc`, so it can be
 opened without this program; `RESTORE.md` beside each backup says how. Places can be a folder, SFTP, SCP, FTP, FTPS or a Windows
 share. Restore a backup on the page Backups or as root:
 

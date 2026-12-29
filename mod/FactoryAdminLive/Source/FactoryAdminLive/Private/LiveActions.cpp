@@ -26,6 +26,11 @@
 #include "Misc/Crc.h"
 #include "Registry/ModContentRegistry.h"
 #include "Resources/FGItemDescriptor.h"
+#include "UObject/UnrealType.h"
+#if __has_include("WorldPartition/WorldPartitionStreamingSource.h")
+#include "WorldPartition/WorldPartitionStreamingSource.h"
+#endif
+#include "WorldPartition/WorldPartitionSubsystem.h"
 
 namespace
 {
@@ -424,22 +429,60 @@ namespace
 	TWeakObjectPtr<AActor> Scout;
 	uint64 ScoutMoved = 0;
 
-	void SendScout(UWorld* World, const FVector& Place)
+	double ScoutReach = 0; // 0 is what a player at the place would have loaded
+	bool bNoReach = false; // this engine cannot be told a distance
+
+	/** Loads everything up to a distance instead of what a player at the place would have loaded. */
+	bool SetReach(UActorComponent* Component, double Reach)
 	{
+		const FArrayProperty* Shapes = FindFProperty<FArrayProperty>(Component->GetClass(), TEXT("Shapes"));
+		const FStructProperty* Shape = Shapes ? CastField<FStructProperty>(Shapes->Inner) : nullptr;
+		const FBoolProperty* Grid = Shape ? FindFProperty<FBoolProperty>(Shape->Struct, TEXT("bUseGridLoadingRange")) : nullptr;
+		const FNumericProperty* Radius = Shape ? FindFProperty<FNumericProperty>(Shape->Struct, TEXT("Radius")) : nullptr;
+		if (!Grid || !Radius || !Radius->IsFloatingPoint())
+		{
+			return false;
+		}
+		FScriptArrayHelper_InContainer List(Shapes, Component);
+		List.Resize(1);
+		Grid->SetPropertyValue_InContainer(List.GetRawPtr(0), false);
+		Radius->SetFloatingPointPropertyValue(Radius->ContainerPtrToValuePtr<void>(List.GetRawPtr(0)), Reach);
+		return true;
+	}
+
+	bool SendScout(UWorld* World, const FVector& Place, double Reach)
+	{
+		if (Reach > 0 && bNoReach)
+		{
+			return false;
+		}
+		if (Scout.IsValid() && ScoutReach != Reach)
+		{
+			Scout->Destroy();
+			Scout.Reset();
+		}
 		if (!Scout.IsValid() || Scout->GetWorld() != World)
 		{
 			UClass* Class = FindObject<UClass>(nullptr, TEXT("/Script/Engine.WorldPartitionStreamingSourceComponent"));
 			AActor* Actor = Class ? World->SpawnActor<AActor>() : nullptr;
 			if (!Actor)
 			{
-				return;
+				return false;
 			}
 			USceneComponent* Root = NewObject<USceneComponent>(Actor);
 			Actor->SetRootComponent(Root);
 			Root->RegisterComponent();
 			Actor->SetActorLocation(Place);
-			NewObject<UActorComponent>(Actor, Class)->RegisterComponent();
+			UActorComponent* Component = NewObject<UActorComponent>(Actor, Class);
+			if (Reach > 0 && !SetReach(Component, Reach))
+			{
+				bNoReach = true;
+				Actor->Destroy();
+				return false;
+			}
+			Component->RegisterComponent();
 			Scout = Actor;
+			ScoutReach = Reach;
 			ScoutMoved = GFrameCounter;
 		}
 		else if (!Scout->GetActorLocation().Equals(Place, 1))
@@ -447,6 +490,7 @@ namespace
 			Scout->SetActorLocation(Place);
 			ScoutMoved = GFrameCounter;
 		}
+		return true;
 	}
 
 	bool ScoutReady()
@@ -454,6 +498,18 @@ namespace
 		if (!Scout.IsValid() || GFrameCounter < ScoutMoved + 10)
 		{
 			return false;
+		}
+		if (ScoutReach > 0)
+		{
+			UWorldPartitionSubsystem* Partition = Scout->GetWorld()->GetSubsystem<UWorldPartitionSubsystem>();
+			FWorldPartitionStreamingQuerySource Around;
+			Around.bSpatialQuery = true;
+			Around.Location = Scout->GetActorLocation();
+			Around.bUseGridLoadingRange = false;
+			Around.Radius = ScoutReach;
+			TArray<FWorldPartitionStreamingQuerySource> Places;
+			Places.Add(Around);
+			return Partition && Partition->IsStreamingCompleted(EWorldPartitionRuntimeCellState::Activated, Places, false);
 		}
 		for (UActorComponent* Component : Scout->GetComponents())
 		{
@@ -510,8 +566,19 @@ namespace
 		}
 		if (bLoad)
 		{
-			SendScout(World, FVector(X + Size * Step / 2, Y + Size * Step / 2, 10000));
-			if (!bNow && !ScoutReady())
+			// With a middle and a radius the land of many squares is loaded at once and stays for all of them.
+			double MiddleX = 0, MiddleY = 0;
+			const int32 Radius = Whole(In, TEXT("radius"), 0);
+			const bool bArea = Radius >= 5000 && Radius <= 100000 && In.TryGetNumberField(TEXT("cx"), MiddleX) && In.TryGetNumberField(TEXT("cy"), MiddleY)
+				&& FMath::Abs(MiddleX) < 1e6 && FMath::Abs(MiddleY) < 1e6 && SendScout(World, FVector(MiddleX, MiddleY, 10000), Radius);
+			if (!bArea)
+			{
+				SendScout(World, FVector(X + Size * Step / 2, Y + Size * Step / 2, 10000), 0);
+			}
+			const bool bComplete = ScoutReady();
+			Out.SetBoolField(TEXT("area"), bArea);
+			Out.SetBoolField(TEXT("complete"), bComplete);
+			if (!bNow && !bComplete)
 			{
 				Out.SetBoolField(TEXT("ready"), false);
 				return FString();

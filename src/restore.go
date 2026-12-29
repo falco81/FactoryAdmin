@@ -471,6 +471,18 @@ func (b *backups) restore(ctx context.Context, file, password, by string, app, g
 			return updateFail("bak_database_back", err)
 		}
 	}
+	if app {
+		if p := filepath.Join(in, "app/terrain.gz"); isFile(p) {
+			if err := restoreLand(p, landFile); err != nil {
+				log.Printf("backup: the land is not restored: %v", err)
+			}
+		}
+		if p := filepath.Join(in, "app/map-picture"); isFile(p) {
+			if err := copyFile(p, mapPicture); err != nil {
+				log.Printf("backup: the picture of the map is not restored: %v", err)
+			}
+		}
+	}
 	b.step(5, whole, "done", "")
 	if err := b.srv.db.addAudit(by, "backup_restore", m.File); err != nil {
 		log.Printf("audit: %v", err)
@@ -516,6 +528,16 @@ func (b *backups) restoreGame(ctx context.Context, from string, m *manifest) err
 		"config": filepath.Join(cfg.GameDir, "FactoryGame/Saved/Config/LinuxServer"), "mod-config": srv.mods.config(), "own-mods": filepath.Join(srv.mods.store(), "own"),
 		"blueprints": cfg.blueprintDir(), "server": filepath.Join(cfg.SavedDir, "SaveGames"), "saves": cfg.saveDir(),
 	}
+	// Mods belong to a version of the game. For another one they stay as they are here.
+	mods := m.Mods && m.Build > 0 && m.Build == gameBuild(cfg)
+	if mods {
+		places["mods"] = filepath.Join(srv.mods.next(), "Mods")
+		if err := errors.Join(os.RemoveAll(srv.mods.next()), os.MkdirAll(places["mods"], 0755)); err != nil {
+			return err
+		}
+	} else if m.Mods {
+		log.Printf("backup: mods are not put back, they are for build %d of the game", m.Build)
+	}
 	running := ""
 	err := filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -557,6 +579,14 @@ func (b *backups) restoreGame(ctx context.Context, from string, m *manifest) err
 	})
 	if err != nil {
 		return err
+	}
+	if mods {
+		if err := os.WriteFile(filepath.Join(srv.mods.next(), "ready"), nil, 0644); err != nil {
+			return err
+		}
+		if err := srv.mods.writePending(); err != nil {
+			return err
+		}
 	}
 	srv.game.loadToken()
 	if err := waitAnswer(ctx, cfg, srv.db); err != nil {
@@ -782,8 +812,9 @@ const restoreText = "# Restoring the backup of @HOST@\n\n" +
 	"File `@FILE@`, made @MADE@ by FactoryAdmin @VERSION@ with Satisfactory build @BUILD@.\n\n" +
 	"You need the password of the backups. Nobody can open the file without it.\n\n" +
 	"**In it:** the database of FactoryAdmin (administrators, settings, history of players), its configuration, " +
-	"the configuration of the game server, the running game, other saved games, blueprints, settings of mods and mods of your own.\n\n" +
-	"**Not in it:** the programs themselves, mods from the catalogue, the HTTPS certificate and its key, the settings of the firewall and the users of the system.\n\n" +
+	"the configuration of the game server, the running game, other saved games, blueprints, settings of mods, installed mods, mods of your own, " +
+	"the measured landscape and your picture of the map. In `system` there are files of the service of the game, only to look at.\n\n" +
+	"**Not in it:** the programs themselves, the HTTPS certificate and its key, the settings of the firewall and the users of the system.\n\n" +
 	"## 1. The server still works\n\n" +
 	"Open the page *Backups* in FactoryAdmin and use *Restore from a file*, or *Backups there* at the place where the backups are.\n\n" +
 	"## 2. A new server\n\n" +
@@ -795,7 +826,8 @@ const restoreText = "# Restoring the backup of @HOST@\n\n" +
 	"```bash\n/opt/FactoryAdmin/bin/factoryadmin restore @FILE@\n```\n\n" +
 	"```bash\n/opt/FactoryAdmin/bin/factoryadmin restore @FILE@ --yes\n```\n\n" +
 	"Sign in with an administrator from the backup. Your own HTTPS certificate belongs to `/etc/FactoryAdmin/tls/server.crt` and `server.key`. " +
-	"Mods of the catalogue are installed again with the button *Update* on the page *Mods*.\n\n" +
+	"Mods are put back when Satisfactory has the same build as in the backup. Otherwise install them with the button *Update* on the page *Mods*, " +
+	"and when the game has things of mods, load the saved game `restored-…` again after that.\n\n" +
 	"## Without FactoryAdmin\n\n" +
 	"`openssl` asks for the password. Saved games are in `FactoryAdmin-backup/game/saves`, the running one is `game/running.sav`:\n\n" +
 	"```bash\nopenssl enc -d -aes-256-cbc -pbkdf2 -iter @ITER@ -md sha256 -in @FILE@ | tar xz\n```\n\n" +

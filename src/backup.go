@@ -663,7 +663,8 @@ type manifest struct {
 	User    string                `json:"user"`
 	File    string                `json:"file"`
 	Iter    int                   `json:"iter"`
-	Save    bool                  `json:"save"` // the last state of the game is in it
+	Mods    bool                  `json:"mods,omitempty"` // the installed mods are in it, also when there are none
+	Save    bool                  `json:"save"`           // the last state of the game is in it
 	Game    *savedGame            `json:"game,omitempty"`
 	Counts  map[string]int        `json:"counts"`
 	Skipped []string              `json:"skipped,omitempty"`
@@ -703,7 +704,7 @@ func (b *backups) manifest(ctx context.Context) *manifest {
 	now, host := time.Now(), backupHost()
 	return &manifest{App: "FactoryAdmin", Version: version, Schema: len(migrations), Made: now.UTC(), Host: host, Build: gameBuild(c), Dir: c.GameDir, Saved: c.SavedDir,
 		Service: c.Service, User: strings.TrimSpace(string(user)), File: "FactoryAdmin-backup-" + host + "-" + now.Format("20060102-150405") + ".tar.gz.enc",
-		Iter: backupIter, Files: map[string]backupFile{}}
+		Iter: backupIter, Mods: true, Files: map[string]backupFile{}}
 }
 
 // packer writes the archive and remembers what is in it.
@@ -801,6 +802,7 @@ func (b *backups) gameFiles(autosaves bool) ([]gameFile, error) {
 	}
 	tree("game/config", filepath.Join(c.GameDir, "FactoryGame/Saved/Config/LinuxServer"), ".ini")
 	tree("game/mod-config", b.srv.mods.config(), "")
+	tree("game/mods", b.srv.mods.dir(), "")
 	tree("game/own-mods", filepath.Join(b.srv.mods.store(), "own"), ".zip")
 	tree("game/blueprints", c.blueprintDir(), ".sbp")
 	list, _ := filepath.Glob(filepath.Join(c.SavedDir, "SaveGames/ServerSettings.*"))
@@ -808,6 +810,8 @@ func (b *backups) gameFiles(autosaves bool) ([]gameFile, error) {
 		add("game/server/"+filepath.Base(p), p)
 	}
 	add("game/api.token", b.srv.game.tokenFile())
+	add("app/terrain.gz", landFile)
+	add("app/map-picture", mapPicture)
 	saves, err := b.srv.saves()
 	if err != nil {
 		return nil, err
@@ -855,6 +859,7 @@ func (b *backups) build(ctx context.Context, to, password string, autosaves bool
 	}
 
 	step(3, "pack")
+	b.srv.land.save()
 	files, err := b.gameFiles(autosaves)
 	if err != nil {
 		return nil, "", err
@@ -927,6 +932,12 @@ func (p *packer) pack(b *backups, dump, last string, files []gameFile) error {
 			if err := p.optional("system/"+filepath.Base(s), s); err != nil {
 				return err
 			}
+		}
+	}
+	extra, _ := exec.CommandContext(p.ctx, "systemctl", "show", "-p", "DropInPaths", "--value", b.srv.cfg.Service).Output()
+	for _, s := range strings.Fields(string(extra)) {
+		if err := p.optional("system/drop-ins"+filepath.Clean("/"+s), s); err != nil {
+			return err
 		}
 	}
 	for _, f := range files {

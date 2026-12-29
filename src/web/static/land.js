@@ -87,6 +87,7 @@ function landBox() {
   const busy = s.left > 0, may = S.game.editor && !s.old;
   return h('div', {id: 'land-box', class: 'pad stack', style: {gap: '8px', borderTop: '1px solid var(--line)'}}, h('b', {}, t('kind_land')),
     h('p', {class: 'soft hint'}, s.old ? t('land_old') : !S.game.editor ? t('land_no_mod') : busy ? t('land_busy', num(s.total - s.left), num(s.total)) : t('land_known', percent(s.known / s.of * 100)) + ' ' + t('land_help')),
+    busy && s.slow ? h('p', {class: 'soft hint'}, t('land_slow')) : null,
     busy ? h('div', {class: 'bar-track', role: 'progressbar', 'aria-valuenow': Math.round((1 - s.left / s.total) * 100), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': t('kind_land')}, h('i', {style: {width: (1 - s.left / s.total) * 100 + '%'}})) : null,
     may ? h('div', {class: 'row'}, busy ? button(t('land_stop'), act(async () => { await api('terrain', {action: 'stop'}); await loadLand(); }), 'small bad') : [button(t('land_near'), ask1('factory'), 'small'), button(t('land_all'), ask1('all'), 'small')]) : null);
 }

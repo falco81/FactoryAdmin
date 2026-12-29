@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"os"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -23,7 +25,7 @@ func TestLand(t *testing.T) {
 	if tileAt(landX*100-1, 0) != -1 || tileAt(0, 1e9) != -1 {
 		t.Fatal("outside of the map")
 	}
-	if !l.merge(at, h, w, false) || l.tiles[at] != tilePart || l.merge(at, h, w, false) {
+	if !l.merge(at, h, w, false, false) || l.tiles[at] != tilePart || l.merge(at, h, w, false, false) {
 		t.Fatal("first piece")
 	}
 	place := func(i int) int { return (landTile+i/landTile)*landSide + 2*landTile + i%landTile }
@@ -31,7 +33,7 @@ func TestLand(t *testing.T) {
 		t.Fatal("wrong place")
 	}
 	h[5], h[6] = 77, landNone // the land is loaded elsewhere now
-	if !l.merge(at, h, w, false) || l.tiles[at] != tileDone || l.height[place(5)] != 77 || l.height[place(6)] != 6 {
+	if !l.merge(at, h, w, false, false) || l.tiles[at] != tileDone || l.height[place(5)] != 77 || l.height[place(6)] != 6 {
 		t.Fatal("what was known is lost")
 	}
 	b := l.bytes(true)
@@ -43,6 +45,35 @@ func TestLand(t *testing.T) {
 	if n.read(bytes.NewReader(b[:len(b)/2])) == nil || n.read(bytes.NewReader(nil)) == nil {
 		t.Fatal("a damaged file is accepted")
 	}
+	h[6] = 6
+	if l.merge(at, h, w, true, false); !l.merge(at+1, h, w, false, true) || l.tiles[at+1] != tilePart {
+		t.Fatal("a piece that was not loaded completely is taken for a good one")
+	}
+	if blockOf(at) != 0 || blockOf(landTiles*9+13) != landTiles*8+12 {
+		t.Fatal("block")
+	}
+	if n.join(l); n.height[place(40)+landTile] != 40 || n.tiles[at+1] != tilePart {
+		t.Fatal("join")
+	}
+	dir := t.TempDir()
+	os.WriteFile(dir+"/a", l.bytes(true), 0600)
+	os.WriteFile(dir+"/b", b, 0600)
+	if err := restoreLand(dir+"/a", dir+"/b"); err != nil || restoreLand(dir+"/a", dir+"/new") != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/b", "/new"} {
+		x := &land{}
+		x.empty()
+		f, _ := os.ReadFile(dir + p)
+		if err := x.read(bytes.NewReader(f)); err != nil || x.tiles[at] != tileDone || x.tiles[at+1] != tilePart {
+			t.Fatal(p, err)
+		}
+	}
+	l.loadQueue([]byte(`[-1, 999999, 5, ` + strconv.Itoa(at) + `, 7]`))
+	if len(l.queue) != 2 || l.total != 2 {
+		t.Fatalf("restored queue %v", l.queue)
+	}
+	l.tiles[at+1] = tileNew
 	l.start(map[int]bool{at: true}, true)
 	if want := len(around(at, 2)) - 1; len(l.queue) != want || l.total != want {
 		t.Fatalf("queue %d", len(l.queue))

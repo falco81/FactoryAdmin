@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -33,6 +34,9 @@ const (
 	landNone  = math.MinInt16 // not measured; other values are tenths of a metre
 	landFile  = "/var/lib/FactoryAdmin/mods/terrain.gz"
 	landMark  = "FALAND1\n"
+	landQueue = "/var/lib/FactoryAdmin/mods/terrain-queue.json"
+	landBlock = 4     // pieces along each side of what the mod loads at once
+	landReach = 40000 // centimetres around the middle of a block, a little more than to its corners
 )
 
 const (
@@ -55,6 +59,10 @@ type land struct {
 	tried  map[int]time.Time
 	pack   []byte
 	packed int64
+	area   bool      // the mod loads whole blocks, since 0.2.3
+	slow   bool      // it does not
+	fileAt time.Time // of the file when it was read or written here
+	kept   int       // pieces in the file with the queue
 }
 
 func (l *land) empty() {
@@ -99,7 +107,7 @@ func (l *land) bytes(file bool) []byte {
 }
 
 // merge puts a measured piece in its place. What is known is not forgotten when the land is not loaded any more.
-func (l *land) merge(tile int, height, water []int16, whole bool) (changed bool) {
+func (l *land) merge(tile int, height, water []int16, whole, doubt bool) (changed bool) {
 	missing := false
 	for i := range height {
 		at := (tile/landTiles*landTile+i/landTile)*landSide + tile%landTiles*landTile + i%landTile
@@ -115,7 +123,7 @@ func (l *land) merge(tile int, height, water []int16, whole bool) (changed bool)
 		}
 	}
 	state := byte(tileDone)
-	if missing && !whole {
+	if missing && !whole || doubt {
 		state = tilePart
 	}
 	if state > l.tiles[tile] {
@@ -174,12 +182,26 @@ func walkOrder(tiles []int) {
 func (l *land) measure(ctx context.Context, tile int, load, now bool) (ready bool, err error) {
 	var out struct {
 		Ready         bool
+		Area          *bool
+		Complete      bool
 		Height, Water string
 	}
 	x, y := (landX+tile%landTiles*landTile*landStep)*100, (landY+tile/landTiles*landTile*landStep)*100
-	err = l.srv.mods.own(ctx, map[string]any{"action": "terrain", "x": x, "y": y, "size": landTile, "step": landStep * 100, "load": load, "now": now}, &out)
-	if err != nil || !out.Ready {
+	b := blockOf(tile)
+	cx, cy := (landX+(b%landTiles*2+landBlock)*landTile*landStep/2)*100, (landY+(b/landTiles*2+landBlock)*landTile*landStep/2)*100
+	err = l.srv.mods.own(ctx, map[string]any{"action": "terrain", "x": x, "y": y, "size": landTile, "step": landStep * 100, "load": load, "now": now,
+		"cx": cx, "cy": cy, "radius": landReach}, &out)
+	if err != nil {
 		return false, err
+	}
+	if load {
+		l.mu.Lock()
+		l.area = out.Area != nil && *out.Area
+		l.slow = !l.area
+		l.mu.Unlock()
+	}
+	if !out.Ready {
+		return false, nil
 	}
 	h, err := landSamples(out.Height)
 	if err != nil {
@@ -190,7 +212,7 @@ func (l *land) measure(ctx context.Context, tile int, load, now bool) (ready boo
 		return false, err
 	}
 	l.mu.Lock()
-	l.merge(tile, h, w, load && !now)
+	l.merge(tile, h, w, load && (!now || out.Complete), load && now && !out.Complete)
 	l.tried[tile] = time.Now()
 	l.mu.Unlock()
 	return true, nil
@@ -214,8 +236,87 @@ func (l *land) next(clients []Client) int {
 	return -1
 }
 
-func (l *land) save() {
+// blockOf is the first piece of the block with a piece.
+func blockOf(tile int) int {
+	return tile/landTiles/landBlock*landBlock*landTiles + tile%landTiles/landBlock*landBlock
+}
+
+// keepQueue lets the measuring go on after a restart.
+func (l *land) keepQueue() {
 	l.mu.Lock()
+	list, before := slices.Clone(l.queue), l.kept
+	l.kept = len(list)
+	l.mu.Unlock()
+	if len(list) == before {
+		return
+	}
+	err := error(nil)
+	if len(list) == 0 {
+		err = os.Remove(landQueue)
+	} else {
+		j, _ := json.Marshal(list)
+		err = writeFile(landQueue, bytes.NewReader(j))
+	}
+	if err != nil && !os.IsNotExist(err) {
+		log.Printf("the queue of the land is not saved: %v", err)
+	}
+}
+
+func (l *land) loadQueue(b []byte) {
+	list := []int{}
+	json.Unmarshal(b, &list)
+	l.queue = slices.DeleteFunc(list, func(t int) bool { return t < 0 || t >= len(l.tiles) || l.tiles[t] == tileDone })
+	l.total, l.kept = len(l.queue), len(list)
+}
+
+// join takes over what another measuring knows better.
+func (l *land) join(o *land) {
+	for tile, state := range o.tiles {
+		if state <= l.tiles[tile] {
+			continue
+		}
+		l.tiles[tile] = state
+		for i := 0; i < landTile; i++ {
+			at := (tile/landTiles*landTile+i)*landSide + tile%landTiles*landTile
+			for n := at; n < at+landTile; n++ {
+				if o.height[n] != landNone {
+					l.height[n], l.water[n] = o.height[n], o.water[n]
+				}
+			}
+		}
+	}
+}
+
+// restoreLand puts the land from a backup together with what is here. Nothing that is measured gets lost.
+func restoreLand(from, to string) error {
+	read := func(p string) (*land, error) {
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		l := &land{}
+		l.empty()
+		return l, l.read(f)
+	}
+	back, err := read(from)
+	if err != nil {
+		return err
+	}
+	if here, err := read(to); err == nil {
+		here.join(back)
+		back = here
+	}
+	return writeFile(to, bytes.NewReader(back.bytes(true)))
+}
+
+func (l *land) save() {
+	l.keepQueue()
+	l.mu.Lock()
+	if at := modTime(landFile); l.saved != l.stamp && !at.IsZero() && !at.Equal(l.fileAt) {
+		l.saved = l.stamp // a restored backup is there, the service starts again and reads it
+		log.Print("the land was replaced meanwhile, it is not saved")
+	}
 	if l.saved == l.stamp {
 		l.mu.Unlock()
 		return
@@ -226,13 +327,14 @@ func (l *land) save() {
 		log.Printf("the land is not saved: %v", err)
 	}
 	l.mu.Lock()
-	l.saved = stamp
+	l.saved, l.fileAt = stamp, modTime(landFile)
 	l.mu.Unlock()
 }
 
 func (l *land) watch(ctx context.Context) {
 	l.mu.Lock()
 	l.empty()
+	l.fileAt = modTime(landFile)
 	if f, err := os.Open(landFile); err == nil {
 		if err := l.read(f); err != nil {
 			log.Print(err)
@@ -240,10 +342,14 @@ func (l *land) watch(ctx context.Context) {
 		}
 		f.Close()
 	}
+	if b, err := os.ReadFile(landQueue); err == nil {
+		l.loadQueue(b)
+	}
 	l.stamp = time.Now().Unix() // browsers must not take the state of an earlier run for this one
 	l.saved = l.stamp
 	l.mu.Unlock()
 	wait, stored, since, loading := time.Second, time.Now(), time.Time{}, -1
+	began, last := time.Time{}, -1 // of one piece, for errors
 	for {
 		select {
 		case <-ctx.Done():
@@ -266,24 +372,32 @@ func (l *land) watch(ctx context.Context) {
 		if len(l.queue) > 0 {
 			tile = l.queue[0]
 		}
+		place, most := tile, 20*time.Second
+		if l.area {
+			place, most = blockOf(max(0, tile)), 45*time.Second
+		}
 		l.mu.Unlock()
 		var err error
 		if tile >= 0 {
-			if tile != loading {
-				loading, since = tile, time.Now()
+			if place != loading {
+				loading, since = place, time.Now()
+			}
+			if tile != last {
+				last, began = tile, time.Now()
 			}
 			var ready bool
-			ready, err = l.measure(ctx, tile, true, time.Since(since) > 20*time.Second)
-			if wait = 300 * time.Millisecond; ready || err != nil && time.Since(since) > 60*time.Second {
+			ready, err = l.measure(ctx, tile, true, time.Since(since) > most)
+			if wait = 300 * time.Millisecond; ready || err != nil && time.Since(began) > 60*time.Second {
 				l.mu.Lock()
 				if len(l.queue) > 0 && l.queue[0] == tile {
 					l.queue = l.queue[1:]
 				}
 				done := len(l.queue) == 0
 				l.mu.Unlock()
-				loading = -1
+				last = -1
 				wait = 50 * time.Millisecond
 				if done {
+					loading = -1
 					l.release(ctx)
 				}
 			}
@@ -354,7 +468,7 @@ func (s *server) getTerrainState(w http.ResponseWriter, _ *http.Request, _ *Admi
 			known++
 		}
 	}
-	reply(w, map[string]any{"stamp": l.stamp, "known": known, "of": landTiles * landTiles, "old": l.old, "left": len(l.queue), "total": l.total})
+	reply(w, map[string]any{"stamp": l.stamp, "known": known, "of": landTiles * landTiles, "old": l.old, "slow": l.slow, "left": len(l.queue), "total": l.total})
 }
 
 func (s *server) getTerrain(w http.ResponseWriter, r *http.Request, _ *Admin) {
@@ -405,6 +519,7 @@ func (s *server) postTerrain(w http.ResponseWriter, r *http.Request, a *Admin) {
 			}
 		}
 		l.start(want, in.What != "all")
+		l.keepQueue()
 		s.log(a, "land_scan", "%s", in.What)
 	case "stop":
 		l.mu.Lock()

@@ -1,5 +1,14 @@
 # Changes
 
+## 1.5.4 (2026-12-29)
+
+* The landscape is measured many times faster with FactoryAdmin Live 0.2.3. It loads squares of 4 × 4 pieces at once instead of every piece
+  alone. The distance between samples stays the same, and a piece that was not loaded completely is not taken for a finished one any more.
+  Build it with `mod/build.ps1`
+* Measuring goes on by itself after a restart of FactoryAdmin or of the game
+* Backups contain the measured landscape, your picture of the map, the installed mods and additions to the service of the game. A restore puts
+  the mods back when the game has the same build, and never loses land that was measured after the backup
+
 ## 1.5.3 (2026-12-29)
 
 * FactoryAdmin Live up to 0.2.1 brought the whole game down when FactoryAdmin asked it about a connected player. FactoryAdmin does not
