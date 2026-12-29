@@ -108,6 +108,7 @@ function ownPanel() {
   const wait = o.next && at ? h('div', {class: 'note row'}, h('span', {class: 'grow'}, t('own_waits', build(o.next))), again) : null;
   const now = o.state === 'ready' ? h('div', {class: 'row'}, h('span', {class: 'tag good'}, t('own_ready')), h('span', {class: 'soft'}, t('own_ready_help')))
     : o.state === 'silent' ? h('div', {class: 'note bad row'}, h('span', {class: 'grow'}, t('own_silent')), button(t('live_why'), act(() => liveReason(o)), '', {'data-focus': 'own-why'}), again)
+    : o.state === 'old' ? h('div', {class: 'note bad'}, t('own_old'))
     : o.state === 'restart' ? h('div', {class: 'note row'}, h('span', {class: 'grow'}, t('own_restart')), again) : h('div', {}, t('own_' + o.state));
   return h('section', {class: 'sheet', id: 'own-mod'},
     h('div', {class: 'title'}, h('h2', {class: 'grow'}, 'FactoryAdmin Live'), at ? [h('span', {class: 'soft'}, t('upd_installed')), h('b', {}, build(at))] : null, button(t('own_upload'), upload, at ? '' : 'go', {disabled: busy, 'data-focus': 'own-upload'})),

@@ -21,7 +21,9 @@
 #include "FGWaterVolume.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Misc/Base64.h"
+#include "Misc/Crc.h"
 #include "Registry/ModContentRegistry.h"
 #include "Resources/FGItemDescriptor.h"
 
@@ -54,12 +56,17 @@ namespace
 		return Value;
 	}
 
+	/**
+	 * The number of the player in this run of the game, with a mark of the name, so that a number used again after a restart
+	 * does not mean somebody else. Never the id of the account: the game keeps it in the form of the newer online services,
+	 * where GetUniqueId() is valid but its -> gives a null pointer, which brought the whole game down.
+	 */
 	FString IdOf(const APlayerState* State)
 	{
-		return State && State->GetUniqueId().IsValid() ? State->GetUniqueId()->ToString() : FString();
+		return State ? FString::Printf(TEXT("%d-%08x"), State->GetPlayerId(), FCrc::StrCrc32(*State->GetPlayerName())) : FString();
 	}
 
-	/** Players are named by the id of their account, names may be the same. */
+	/** Players are named by IdOf, names alone may be the same. */
 	AFGCharacterPlayer* PlayerOf(UWorld* World, const FString& Id)
 	{
 		if (Id.IsEmpty())

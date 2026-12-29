@@ -118,6 +118,15 @@ func TestOwnAccess(t *testing.T) {
 	if err := m.own(ctx, map[string]any{"action": "x"}, nil); err != codeError("own_bad_action") {
 		t.Error(err)
 	}
+	plugin := filepath.Join(m.dir(), ownMod, ownMod+".uplugin")
+	os.MkdirAll(filepath.Dir(plugin), 0755)
+	for v, want := range map[string]error{"0.2.1": codeError("own_old"), "0.2.2": nil, "0.10.0": nil} {
+		os.WriteFile(plugin, []byte(`{"SemVersion":"`+v+`"}`), 0644)
+		if err := m.own(ctx, map[string]any{"action": "state"}, nil); err != want {
+			t.Error(v, err)
+		}
+	}
+	os.Remove(plugin)
 	mod.Close()
 	if code, _ := codeOf(m.own(ctx, map[string]any{"action": "state"}, nil)); code != "own_silent" {
 		t.Error(code)

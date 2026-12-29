@@ -105,11 +105,22 @@ func (m *mods) connectOwn() error {
 
 var ownClient = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}} // never through a proxy
 
+// ownLeast is the oldest version of the mod that is asked for anything. Older ones bring the game down when a player is connected.
+const ownLeast = "0.2.2"
+
+func (m *mods) ownOld() bool {
+	b := ownBuildIn(m.dir())
+	return b != nil && !fits(b.Version, ">="+ownLeast)
+}
+
 // own asks the mod for an action. Errors of the mod come back as codeError with their code.
 func (m *mods) own(ctx context.Context, in map[string]any, out any) error {
 	a := m.ownAccess()
 	if !a.valid() {
 		return codeError("own_silent")
+	}
+	if m.ownOld() {
+		return codeError("own_old")
 	}
 	j, err := json.Marshal(in)
 	if err != nil {
@@ -173,7 +184,7 @@ func ownBuildIn(dir string) *ownBuild {
 type ownState struct {
 	Installed *ownBuild `json:"installed"`
 	Next      *ownBuild `json:"next"`  // prepared, waits for a restart
-	State     string    `json:"state"` // none, off, stopped, restart, starting, ready, silent
+	State     string    `json:"state"` // none, off, old, stopped, restart, starting, ready, silent
 	Detail    string    `json:"detail"`
 	Job       modJob    `json:"job"`
 }
@@ -196,6 +207,10 @@ func (m *mods) ownState(ctx context.Context) ownState {
 		} else if slices.ContainsFunc(m.wanted(), func(w wantedMod) bool { return w.Reference == ownMod && w.Off }) {
 			s.State = "off"
 		}
+		return s
+	}
+	if m.ownOld() {
+		s.State = "old"
 		return s
 	}
 	if !m.srv.serviceActive() {

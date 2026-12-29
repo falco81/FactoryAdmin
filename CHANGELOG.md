@@ -1,5 +1,10 @@
 # Changes
 
+## 1.5.3 (2026-12-29)
+
+* FactoryAdmin Live up to 0.2.1 brought the whole game down when FactoryAdmin asked it about a connected player. FactoryAdmin does not
+  use these versions any more, the page Updates tells it. FactoryAdmin Live 0.2.2 has it fixed. Build it with `mod/build.ps1`
+
 ## 1.5.2 (2026-12-29)
 
 * FactoryAdmin Live could stay without its port after a restart of the server and then did not answer. FactoryAdmin now gives it a port
