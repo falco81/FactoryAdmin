@@ -56,6 +56,7 @@ type GameInfo struct {
 	Tick      float64 `json:"tick"`
 	Script    bool    `json:"script"` // live data and chat work
 	Loads     int     `json:"loads"`
+	Loading   string  `json:"loading"` // the save or new game being loaded, the API is silent meanwhile
 }
 
 // Client is a connected player.
@@ -99,6 +100,7 @@ type Game struct {
 	nextID  uint32
 	token   string
 	frmAuth string
+	loading loading
 	sent    []string // own messages that come back in the chat of the game
 	lastMsg float64
 
@@ -165,7 +167,7 @@ func (g *Game) request(ctx context.Context, contentType string, body io.Reader, 
 	}
 	res, err := g.web.Do(r)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errOffline, err)
+		return nil, fmt.Errorf("%w: %w", errOffline, err)
 	}
 	return res, nil
 }
@@ -385,7 +387,57 @@ func gameMissing(c *Config) bool { return !isFile(filepath.Join(c.GameDir, "Fact
 
 func isFile(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }
 
+// loading follows a load that was started here. The game answers nothing while it loads, which is
+// not a lost connection.
+type loading struct {
+	began, asked time.Time // asked is when the game accepted the load, zero until then
+	silent       bool      // the game has stopped answering since
+}
+
+const (
+	loadingMax   = 5 * time.Minute  // afterwards the silence is reported as an error
+	loadingQuick = 15 * time.Second // a game that still answers after this time has finished
+)
+
+// load runs a call that makes the game load something and shows it until the game answers again.
+func (g *Game) load(name string, call func() error) error {
+	g.mu.Lock()
+	g.loading, g.info.Loading = loading{began: time.Now()}, name
+	g.mu.Unlock()
+	g.hub.markState()
+	err := call()
+	g.mu.Lock()
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		g.loading.asked = time.Now()
+	} else {
+		g.info.Loading = ""
+	}
+	g.mu.Unlock()
+	g.hub.markState()
+	return err
+}
+
+// loaded updates the state of a load with the result of a poll. The caller holds the lock.
+func (g *Game) loaded(n *GameInfo, started, now time.Time) {
+	n.Loading = g.info.Loading
+	if n.Loading == "" {
+		return
+	}
+	l := &g.loading
+	if !n.Reachable || started.After(l.began) && now.Sub(started) > 2*time.Second {
+		l.silent = true
+	}
+	switch {
+	case now.Sub(l.began) > loadingMax:
+		n.Loading = ""
+	case !n.Connected || l.asked.IsZero() || started.Before(l.asked):
+	case l.silent && n.Running || now.Sub(l.asked) > loadingQuick:
+		n.Loading = ""
+	}
+}
+
 func (g *Game) poll(ctx context.Context) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	g.mu.RLock()
@@ -428,6 +480,7 @@ func (g *Game) poll(ctx context.Context) {
 	}
 	g.mu.Lock()
 	n.Server, n.Version = g.info.Server, g.info.Version
+	g.loaded(&n, started, time.Now())
 	g.info = n
 	g.mu.Unlock()
 	if n != old {

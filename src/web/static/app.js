@@ -229,7 +229,7 @@ const EVENTS = {
     S.game = d.game; S.clients = d.clients;
     if (other) peopleChanged();
     refreshTop(); if (S.view === 'live' || S.over) { drawLiveBar(); mapClients(); }
-    if (was.connected !== S.game.connected || was.reachable !== S.game.reachable || was.token !== S.game.token) { loadView().catch(() => {}); drawView(); return; }
+    if (was.connected !== S.game.connected || was.reachable !== S.game.reachable || was.token !== S.game.token || was.loading !== S.game.loading) { loadView().catch(() => {}); drawView(); return; }
     if (was.loads !== S.game.loads || was.script !== S.game.script) loadView().catch(() => {});
     if (['overview', 'quick'].includes(S.view) || S.view === 'players' && other || was.script !== S.game.script) refreshView();
   },
@@ -295,7 +295,7 @@ let topKey = '';
 function refreshTop() {
   const top = $('top');
   if (!top) return;
-  const g = S.game, state = !S.online || !g.connected ? ['off', g.reachable ? 'not_signed' : 'offline'] : !g.running ? ['paused', 'no_session'] : g.paused ? ['paused', 'paused'] : ['', 'running'];
+  const g = S.game, state = S.online && g.loading ? ['paused', 'loading_short'] : !S.online || !g.connected ? ['off', g.reachable ? 'not_signed' : 'offline'] : !g.running ? ['paused', 'no_session'] : g.paused ? ['paused', 'paused'] : ['', 'running'];
   const key = JSON.stringify([LANG, state, g.server, S.view, S.unread, S.clients.length, updatesFound(), !!(S.backups && S.backups.problem), !!S.over]);
   if (key === topKey && top.firstChild) { for (const id of ['clock', 'panel-clock']) if ($(id)) $(id).textContent = played(g.running ? g.duration : null); return; }
   topKey = key;
@@ -303,7 +303,7 @@ function refreshTop() {
     h('button', {class: 'icon menu', type: 'button', 'aria-label': t('menu'), onclick: () => document.querySelector('.frame').classList.toggle('open')}, icon('menu')),
     h('div', {class: 'brand'}, h('img', {src: 'favicon.svg', alt: ''}), h('span', {}, 'FactoryAdmin')),
     h('div', {class: 'server grow'}, [g.server, g.running ? g.session : ''].filter(Boolean).join(' · ')),
-    g.connected && g.running && S.online ? saveButton('top-pause') : null,
+    g.connected && g.running && S.online && !g.loading ? saveButton('top-pause') : null,
     h('div', {class: 'lamp ' + state[0], title: t(state[1])}, h('i'), h('span', {}, t(state[1]))),
     h('div', {class: 'clock', id: 'clock', title: t('played')}, played(g.running ? g.duration : null)),
     langSwitch(),
@@ -356,6 +356,7 @@ async function loadView() {
 function offlineNote() {
   const g = S.game, row = (text, ...more) => h('div', {class: 'note row', style: {marginBottom: '18px'}}, h('span', {class: 'grow'}, text), more);
   if (!S.online) return row(t('reconnecting'));
+  if (g.loading) return row(t('loading_help', g.loading));
   if (g.connected) return g.running ? null : row(t('no_session_help'), S.view === 'saves' ? null : button(t('saves'), () => go('saves'), 'go', {'data-focus': 'go-saves'}));
   if (g.missing) return row(t('gin_missing'), S.view === 'updates' ? null : button(t('gin_go'), () => go('updates'), 'go', {'data-focus': 'gin-go'}));
   if (g.reachable) return row(t(g.claimed ? 'connect_help' : 'claim_help'), button(t(g.claimed ? 'connect' : 'claim'), act(connectGame), 'go', {'data-focus': 'connect'}));
@@ -623,7 +624,7 @@ async function newGame() {
   toast(t('working')); await api('saves', {action: 'new', game: g}); toast(t('game_created')); await loadView();
 }
 PAGES.saves = () => {
-  const reload = () => loadView(), d = S.saves, up = S.game.connected;
+  const reload = () => loadView(), d = S.saves, up = S.game.connected && !S.game.loading;
   const file = h('input', {type: 'file', accept: '.sav', class: 'sr', tabindex: '-1', onchange: async () => {
     const f = file.files[0]; if (!f) return;
     try { toast(t('working')); await api('saves/file?name=' + encodeURIComponent(f.name), undefined, {method: 'PUT', body: f}); toast(t('uploaded')); await reload(); } catch (e) { report(e); }

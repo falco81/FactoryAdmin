@@ -131,7 +131,10 @@ var errBackup = codeError("backup_failed")
 func (s *server) loadSave(ctx context.Context, name string, advanced bool) error {
 	c, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	return s.game.call(c, "LoadGame", map[string]any{"saveName": strings.TrimSuffix(name, ".sav"), "enableAdvancedGameSettings": advanced}, nil)
+	name = strings.TrimSuffix(name, ".sav")
+	return s.game.load(name, func() error {
+		return s.game.call(c, "LoadGame", map[string]any{"saveName": name, "enableAdvancedGameSettings": advanced}, nil)
+	})
 }
 
 // newGameInput is a new game with everything that can be chosen for it.
@@ -159,9 +162,11 @@ func (s *server) createGame(ctx context.Context, n newGameInput) error {
 	}
 	c, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	return s.game.call(c, "CreateNewGame", map[string]any{"newGameData": map[string]any{
-		"sessionName": n.Session, "mapName": "", "startingLocation": n.Start, "bSkipOnboarding": n.Skip,
-		"advancedGameSettings": n.Settings, "customOptionsOnlyForModding": map[string]string{}}}, nil)
+	return s.game.load(n.Session, func() error {
+		return s.game.call(c, "CreateNewGame", map[string]any{"newGameData": map[string]any{
+			"sessionName": n.Session, "mapName": "", "startingLocation": n.Start, "bSkipOnboarding": n.Skip,
+			"advancedGameSettings": n.Settings, "customOptionsOnlyForModding": map[string]string{}}}, nil)
+	})
 }
 
 func (s *server) keepRunning(ctx context.Context) error {

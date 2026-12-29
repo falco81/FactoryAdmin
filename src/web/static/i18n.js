@@ -32,6 +32,8 @@ const TEXT = {
   new_password: ['New password', 'Nové heslo'], file: ['File', 'Soubor'], size: ['Size', 'Velikost'], time: ['Time', 'Čas'], autosave: ['automatic', 'automaticky'], save_as: ['Name of the save', 'Název uložené hry'],
   save_game: ['Save game', 'Uložit hru'], upload: ['Upload a save', 'Nahrát uloženou hru'], download: ['Download', 'Stáhnout'], load: ['Load', 'Načíst'], delete: ['Delete', 'Smazat'],
   load_ask: ['Load {0}?', 'Načíst {0}?'], load_help: ['The running game is replaced for all players. It is saved as “before-load” first.', 'Běžící hra se vymění všem hráčům. Předtím se uloží jako „before-load“.'],
+  loading_short: ['Loading the game', 'Načítá se hra'],
+  loading_help: ['The game server is loading “{0}”. It does not answer meanwhile, the page continues by itself when it is done.', 'Herní server načítá „{0}“. Zatím neodpovídá, stránka se sama obnoví, až bude hotovo.'],
   loading_game: ['The game is being loaded', 'Hra se načítá'], delete_ask: ['Delete {0}?', 'Smazat {0}?'], delete_help: ['This cannot be undone.', 'Vrátit to nejde.'], deleted: ['Deleted', 'Smazáno'],
   game_saved: ['Game saved', 'Hra uložena'], uploaded: ['File uploaded', 'Soubor nahrán'], no_saves: ['There are no saved games.', 'Nejsou tu žádné uložené hry.'], new_map: ['New map', 'Nová mapa'],
   create: ['Create map', 'Vytvořit mapu'], command: ['Command', 'Příkaz'], run: ['Run', 'Spustit'],

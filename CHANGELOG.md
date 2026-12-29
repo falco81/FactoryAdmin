@@ -1,5 +1,10 @@
 # Changes
 
+## 1.0.2 (2026-12-29)
+
+* While a save or a new game is being loaded, the interface says so. It no longer reports a lost connection with an error,
+  because the game does not answer until the loading is done. After five minutes of silence the error is shown again
+
 ## 1.0.1 (2026-12-29)
 
 First release on GitHub. It turns on live updates from the page Updates.

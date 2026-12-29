@@ -195,3 +195,34 @@ func TestSaves(t *testing.T) {
 		}
 	}
 }
+
+func TestLoading(t *testing.T) {
+	t0 := time.Now()
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	step := func(g *Game, n GameInfo, started, now int) string {
+		g.loaded(&n, at(started), at(now))
+		g.info = n
+		return n.Loading
+	}
+	up, down := GameInfo{Connected: true, Reachable: true, Running: true}, GameInfo{}
+	begin := func() *Game {
+		return &Game{info: GameInfo{Loading: "x"}, loading: loading{began: at(0), asked: at(1)}}
+	}
+	g := begin()
+	if step(g, up, 0, 1) != "x" || step(g, up, 2, 2) != "x" || step(g, down, 6, 16) != "x" || step(g, up, 20, 20) != "" {
+		t.Error("the state must stay until the game answers after its silence")
+	}
+	if g = begin(); step(g, up, 2, 9) != "" {
+		t.Error("a slow answer is the end of a short silence")
+	}
+	if g = begin(); step(g, up, 5, 5) != "x" || step(g, up, 17, 17) != "" {
+		t.Error("a game that never went silent has finished")
+	}
+	if g = begin(); step(g, down, 290, 299) != "x" || step(g, down, 300, 310) != "" {
+		t.Error("a long silence is an error")
+	}
+	g = &Game{hub: newHub()}
+	if err := g.load("x", func() error { return &apiError{"no", ""} }); err == nil || g.info.Loading != "" {
+		t.Error("a refused load is not loading")
+	}
+}
