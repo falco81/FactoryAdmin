@@ -66,6 +66,16 @@ function niceName(s) {
   if (known) return known[LANG === 'cs' ? 1 : 0];
   return s.replace(/_C$/, '').replace(/^(Build|Desc|BP|Schematic|Recipe|Research|GP|Char|FG)_/, '').replace(/^Project_Assembly_/, '').replace(/_+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/ ?Mk\.?(\d)/i, ' Mk. $1').trim();
 }
+/* Pictures of the game, which come with the package of FactoryAdmin Live. Without them only the names are shown. */
+let ICONS_OF = {};
+const loadIcons = () => api('icons').then((d) => { const had = Object.keys(ICONS_OF).length; ICONS_OF = d.icons || {}; if (had !== Object.keys(ICONS_OF).length && !document.querySelector('dialog[open]')) refreshView(); }).catch(() => {});
+function iconOf(cls) {
+  const n = String(cls || '').replace(/_C$/, ''), bare = n.replace(/^(Build|BP|Recipe|Desc|Char)_/, '');
+  return ICONS_OF[n] || ICONS_OF['Desc_' + bare] || ICONS_OF['BP_EquipmentDescriptor' + bare] || ICONS_OF['Desc_' + bare.replace(/_01$/, '')];
+}
+/** A picture of a class, nothing when it has none. The name next to it says the same. */
+const pic = (cls, size) => { const f = iconOf(cls); return f ? h('img', {class: 'pic' + (size ? ' ' + size : ''), src: 'api/icons/file?name=' + encodeURIComponent(f), alt: '', loading: 'lazy', draggable: 'false'}) : null; };
+const withPic = (cls, text) => h('span', {class: 'with-pic'}, pic(cls), text || niceName(cls));
 const placeText = (o) => `${num(Math.round(o.x / 100))}, ${num(Math.round(o.y / 100))}`;
 
 function toast(text, bad) {
@@ -138,7 +148,7 @@ function popup(ev, items) {
   };
   function close() { menu.remove(); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', keys, true); window.removeEventListener('blur', close); window.removeEventListener('resize', close); if (closePopup === close) closePopup = null; }
   closePopup = close;
-  document.body.append(menu);
+  ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(menu); // a dialog covers everything outside of it
   menu.style.left = Math.max(4, Math.min(at[0], innerWidth - menu.offsetWidth - 4)) + 'px';
   menu.style.top = Math.max(4, at[1] + menu.offsetHeight > innerHeight - 4 ? Math.max(4, Math.min(at[1], innerHeight - 4) - menu.offsetHeight) : at[1]) + 'px';
   menu.focus({preventScroll: true});
@@ -246,6 +256,7 @@ const EVENTS = {
     if (was.loads !== S.game.loads || was.script !== S.game.script || was.liveMod !== S.game.liveMod) loadView().catch(() => {});
     if (['overview', 'quick'].includes(S.view) || S.view === 'players' && other || was.script !== S.game.script || was.liveMod !== S.game.liveMod) refreshView();
   },
+  icons() { loadIcons(); },
   world() { mapChanged(); if (['world', 'factory', 'overview'].includes(S.view)) loadView().catch(() => {}); },
   mods() { if (S.view === 'updates') loadUpdate().then(() => { if (S.view === 'updates') refreshView(); }).catch(() => {}); if (S.view === 'mods') loadMods().then(() => { if (S.view === 'mods') refreshView(); }).catch(() => {}); },
   chat(m) {

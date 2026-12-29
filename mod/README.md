@@ -3,6 +3,8 @@
 A mod for the dedicated server which lets FactoryAdmin change the running game: give and take items, look into inventories of
 players and storages, teleport and heal players, take buildings down, unlock schematics, add coupons, set the time of day.
 Since version 0.2.0 it also measures the landscape for the map and the 3D view, because a saved game does not contain it.
+Since version 0.3.0 it also gives powers to players, sets rules of the whole game, changes recipes and speed of machines, adds and
+kills creatures, and passes on the cheats that are built into the game.
 
 **State:** it compiles for the Linux server with SML 3.12.1. FactoryAdmin 1.4.0 installs it, connects to it and shows whether it
 answers. The controls are on the page **Editor** of FactoryAdmin 1.5.0, and in the menus of players
@@ -134,6 +136,11 @@ It builds the editor, then the mod for the Linux server. On a fast computer it t
 hours. Warnings about *Unreachable code*, *deprecated* and *Gather required* come from the project and are harmless, and so are
 letters written one under another.
 
+After the mod it takes the pictures of items, buildings and unlocks out of the modding project, once for every version of the mod loader.
+The engine prepares the project for it, so the first time can take long. The pictures go only into your package and to your server,
+they belong to the game and are not in this repository. When this step fails, the mod is still built and FactoryAdmin shows names without
+pictures. Its log is `result\3-icons.log`.
+
 At the end it says *Done*. The package is `result\FactoryAdminLive.zip`, the logs are next to it.
 
 ## 6. Installing it on the server
@@ -193,6 +200,8 @@ Do not delete the folder of the project, the engine, Visual Studio and Wwise, al
 | The folder cannot be used | Its path has accents or special characters, or it is the root of a drive |
 | *Action paths are longer than 260 characters* | Move the project into a folder with a shorter path |
 | The build fails | The script names the log to look into or to send. Logs contain the name of your Windows account in paths |
+| There are no pictures | Look into `result\3-icons.log`. The next run tries it again |
+| The map shows water or land wrongly | Stand near it in the game, open the menu of that place on the map and choose **What is at this place?** |
 | *This build is for a newer version of the game* | Update the game server first, then upload the package again |
 | *There is no version for this server and game* | The catalogue does not have a fitting mod loader yet, or a mod is held at an old version on the page **Mods** |
 | The mod does not answer | **Updates**, **Show the reason**. Until the server is restarted from FactoryAdmin the mod has no port |
@@ -204,5 +213,6 @@ Do not delete the folder of the project, the engine, Visual Studio and Wwise, al
   from outside. Every request must carry the token in `X-FactoryAdmin-Token`.
 * Requests are `POST /live` with JSON such as `{"action": "give", "player": "<id>", "item": "Desc_IronPlate_C", "count": 100}`.
   Errors are `{"error": "code"}`.
+* Cheats of the game are called by their names, as the game itself lists them. FactoryAdmin offers only chosen ones.
 * The steps for Windows follow the
   [documentation of modding](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/dependencies.html).

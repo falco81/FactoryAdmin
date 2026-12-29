@@ -1,0 +1,110 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPowers(t *testing.T) {
+	role := []string{"god", "free"}
+	want := wantedPowers(role, map[string]bool{"free": false, "fly": true})
+	if !maps.Equal(want, map[string]bool{"god": true, "free": false, "fly": true}) {
+		t.Fatalf("wanted %v", want)
+	}
+	change, keep := powerChanges(want, nil, map[string]bool{"free": true, "calm": true})
+	if !maps.Equal(change, map[string]bool{"god": true, "fly": true, "free": false}) || !maps.Equal(keep, map[string]bool{"god": true, "fly": true}) {
+		t.Fatalf("change %v, keep %v", change, keep)
+	}
+	// The role is gone. What it gave is taken back, what the game had by itself stays.
+	change, keep = powerChanges(nil, keep, map[string]bool{"god": true, "fly": false, "calm": true})
+	if !maps.Equal(change, map[string]bool{"god": false}) || len(keep) > 0 {
+		t.Fatalf("change %v, keep %v", change, keep)
+	}
+}
+
+func TestTwins(t *testing.T) {
+	clients := []Client{{Name: "A", Key: "1"}, {Name: "A", Key: "1"}, {Name: "B", Key: "2"}, {Name: "B", Key: "3"}, {Name: "C"}, {Name: "D", Key: "4"}}
+	got := twins(clients, []editPlayer{{ID: "a", Name: "A"}, {ID: "b", Name: "B"}, {ID: "c", Name: "C"}, {ID: "d1", Name: "D"}, {ID: "d2", Name: "D"}})
+	if len(got) != 1 || got["1"].ID != "a" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestCheatRequests(t *testing.T) {
+	yes := []cheatRequest{
+		{Action: "rule", What: "nopower", On: true}, {Action: "rule", What: "slots", Value: 5.0}, {Action: "life", What: "kill"}, {Action: "spawn", Class: spawnable[0], Count: 3},
+		{Action: "cheat", What: "Trains_RerailAll"}, {Action: "cheat", What: "SetPlanetMovementEnabled", Value: true}, {Action: "cheat", What: "UnlockScannableResource", Value: "Desc_Coal_C"}, {Action: "hunt", Value: 0.0},
+	}
+	for _, x := range yes {
+		if do, _, record := x.request(); do == nil || record == "" {
+			t.Errorf("%+v is refused", x)
+		}
+	}
+	no := []cheatRequest{
+		{Action: "power"}, {Action: "rule", What: "x"}, {Action: "rule", What: "slots"}, {Action: "rule", What: "speed", Value: 99.0}, {Action: "spawn", Class: "/Game/X.X_C", Count: 1}, {Action: "spawn", Class: spawnable[0], Count: 51},
+		{Action: "cheat", What: "PromoteToServerAdmin"}, {Action: "cheat", What: "SetPlanetMovementEnabled", Value: 1.0}, {Action: "cheat", What: "UnlockScannableResource", Value: "x"}, {Action: "life", What: "most"},
+	}
+	for _, x := range no {
+		if do, _, _ := x.request(); do != nil {
+			t.Errorf("%+v is allowed", x)
+		}
+	}
+	if got := knownCheats([]string{"SERVER_trains_rerailall", "Other"}); len(got) != 1 || got[0].Name != "Trains_RerailAll" {
+		t.Errorf("known %v", got)
+	}
+}
+
+func TestIcons(t *testing.T) {
+	old := modStore
+	modStore = t.TempDir()
+	defer func() { modStore = old }()
+	picture := image.NewNRGBA(image.Rect(0, 0, 256, 512))
+	for i := range picture.Pix {
+		picture.Pix[i] = 200
+	}
+	var b bytes.Buffer
+	png.Encode(&b, picture)
+	pack := func(files map[string]string) string {
+		p := filepath.Join(t.TempDir(), "x.zip")
+		f, _ := os.Create(p)
+		z := zip.NewWriter(f)
+		for n, x := range files {
+			w, _ := z.Create(n)
+			w.Write([]byte(x))
+		}
+		z.Close()
+		f.Close()
+		return p
+	}
+	m := &mods{}
+	n, err := m.takeIcons(pack(map[string]string{"icons/a.png": b.String(), "icons/bad.png": "no", "icons/icons.json": `{"Desc_A":"a.png","Desc_B":"a.png","Desc_C":"bad.png","Desc_D":"../../a.png","Desc_E":"none.png","Desc_F":"bad.png"}`}))
+	if err != nil || n != 2 {
+		t.Fatalf("%d %v", n, err)
+	}
+	f, err := os.Open(filepath.Join(m.icons(), "a.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	small, err := png.Decode(f)
+	if err != nil || small.Bounds().Dx() != 64 || small.Bounds().Dy() != 128 {
+		t.Fatalf("%v %v", small.Bounds(), err)
+	}
+	if c := color.NRGBAModel.Convert(small.At(5, 5)).(color.NRGBA); c.R < 198 || c.R > 202 || c.A < 198 || c.A > 202 {
+		t.Errorf("colour %v", c)
+	}
+	if n, err := m.takeIcons(pack(map[string]string{"x": "y"})); n != 0 || err != nil || !isFile(filepath.Join(m.icons(), "a.png")) {
+		t.Errorf("a package without pictures: %d %v", n, err)
+	}
+	to := filepath.Join(t.TempDir(), "icons")
+	if err := restoreIcons(m.icons(), to); err != nil || !isFile(filepath.Join(to, iconMap)) {
+		t.Errorf("restore: %v", err)
+	}
+}

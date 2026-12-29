@@ -518,7 +518,7 @@ func (r *rules) say(ctx context.Context, en, cs string) {
 	r.srv.history.told("answer", text)
 }
 
-func (r *rules) exempt(c Client) bool { return r.srv.roleOf(c.Key) != "" }
+func (r *rules) exempt(c Client) bool { return r.srv.roles.kind(r.srv.roleOf(c.Key)).Exempt }
 
 // chat looks after the words of players. Joining and leaving do not matter here.
 func (r *rules) chat(m ChatMessage) {
@@ -967,7 +967,7 @@ func (s *server) chatCommand(m ChatMessage) bool {
 	known := true
 	run := func() {}
 	answer := func(en, cs string) func() { return func() { r.say(ctx, en, cs) } }
-	role := s.roleOf(who.Key)
+	role := s.staffOf(who.Key)
 	switch {
 	case slices.Contains(staffCommands, cmd) && (role == roleAdmin || role == roleModerator):
 		run = func() { t := strings.Join(s.runStaffCommand(ctx, who, cmd, rest), " "); r.say(ctx, t, t) }

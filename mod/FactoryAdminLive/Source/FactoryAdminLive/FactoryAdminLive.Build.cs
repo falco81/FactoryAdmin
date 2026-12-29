@@ -6,6 +6,6 @@ public class FactoryAdminLive : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		CppStandard = CppStandardVersion.Cpp20;
-		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "FactoryGame", "HTTPServer", "Json", "Networking", "Sockets", "SML" });
+		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "AIModule", "FactoryGame", "HTTPServer", "Json", "NavigationSystem", "Networking", "Sockets", "SML" });
 	}
 }

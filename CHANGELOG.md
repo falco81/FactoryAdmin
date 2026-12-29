@@ -1,5 +1,22 @@
 # Changes
 
+## 1.6.0 (2026-12-29)
+
+Most of this needs FactoryAdmin Live 0.3.0. Build it with `mod/build.ps1` and upload it on the page **Updates**.
+
+* Own roles: a name, a tag, commands in the chat, exemption from the rules, and powers in the game
+* Powers: invincible, unlimited material, flying, left alone by creatures. A role gives them to everybody who has it, and a single player can
+  have them set differently. They come back after every connection and restart
+* Pictures of items, buildings and unlocks from the game. The script that builds the mod takes them out and puts them into its package
+* **Editor** in four parts. Items are chosen from pictures with a search, an inventory is shown by its slots
+* Rules of the whole game: no power, no fuel, free building, free unlocks, fast production, speed of the game and of the day, phase of
+  the Space Elevator, slots of inventories, features of the game
+* Players: kill, revive, knock down, empty the inventory, maximum health, creatures and vehicles put near them, creatures around killed
+* Machines on the map: recipe, speed and pause
+* Cheats that are built into the game, with the weather, trains, pipes, power and progress. The game does not tell whether they did something
+* The mod finds the surface of water better, also where it is only a flat picture. Use **Measure the whole map** once more
+* **What is at this place?** in the menu of the map tells what the game has there
+
 ## 1.5.5 (2026-12-29)
 
 * Water without a bottom, as at the edges of the world, was measured but not kept. The map drew the flat ground with the grid instead. Use

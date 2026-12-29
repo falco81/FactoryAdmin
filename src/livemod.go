@@ -108,6 +108,14 @@ var ownClient = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transpor
 // ownLeast is the oldest version of the mod that is asked for anything. Older ones bring the game down when a player is connected.
 const ownLeast = "0.2.2"
 
+// ownPowers is the version since which the mod knows the powers of players and everything else for cheating.
+const ownPowers = "0.3.0"
+
+func (m *mods) ownAtLeast(version string) bool {
+	b := ownBuildIn(m.dir())
+	return b != nil && fits(b.Version, ">="+version)
+}
+
 func (m *mods) ownOld() bool {
 	b := ownBuildIn(m.dir())
 	return b != nil && !fits(b.Version, ">="+ownLeast)
@@ -331,6 +339,14 @@ func (s *server) uploadMod(w http.ResponseWriter, r *http.Request, a *Admin) {
 		if err == nil {
 			err = os.Rename(tmp, filepath.Join(dir, ref+".zip"))
 			logErr("mods", err)
+			if err == nil && ref == ownMod {
+				n, err := s.mods.takeIcons(filepath.Join(dir, ref+".zip"))
+				logErr("icons", err)
+				if n > 0 {
+					log.Printf("icons: pictures for %d things", n)
+					s.hub.broadcast("icons", nil)
+				}
+			}
 		}
 		os.Remove(tmp)
 	}

@@ -812,6 +812,7 @@ func (b *backups) gameFiles(autosaves bool) ([]gameFile, error) {
 	add("game/api.token", b.srv.game.tokenFile())
 	add("app/terrain.gz", landFile)
 	add("app/map-picture", mapPicture)
+	tree("app/icons", b.srv.mods.icons(), "")
 	saves, err := b.srv.saves()
 	if err != nil {
 		return nil, err

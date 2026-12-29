@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -103,6 +104,11 @@ func (s *server) loadBadges() error {
 		}
 	}
 	tags := standardBadges()
+	for _, k := range s.roles.list() {
+		if _, standard := tags[k.ID]; !standard {
+			tags[k.ID] = ""
+		}
+	}
 	for role := range tags {
 		if t, there := saved[role]; there && (t == "" || validTag.MatchString(t)) {
 			tags[role] = t
@@ -120,7 +126,7 @@ func (s *server) postBadges(w http.ResponseWriter, r *http.Request, a *Admin) {
 		return
 	}
 	in.Tag = strings.TrimSpace(in.Tag)
-	if !slices.Contains([]string{roleAdmin, roleModerator, roleTrusted}, in.Role) {
+	if !slices.ContainsFunc(s.roles.list(), func(k roleKind) bool { return k.ID == in.Role }) {
 		fail(w, http.StatusBadRequest, "bad_request")
 		return
 	}
@@ -138,7 +144,7 @@ func (s *server) postBadges(w http.ResponseWriter, r *http.Request, a *Admin) {
 		oops(w, err)
 		return
 	}
-	s.log(a, "role_tag", "%s: %s", in.Role, in.Tag)
+	s.log(a, "role_tag", "%s: %s", cmp.Or(s.roles.kind(in.Role).Name, in.Role), in.Tag)
 	s.hub.broadcast("history", nil)
 	s.hub.markState()
 	reply(w, ok)

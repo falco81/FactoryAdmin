@@ -184,6 +184,7 @@ func newServer(cfg *Config, db *store) *server {
 	s.messages = messages{srv: s, turn: map[string]int{}, sent: map[string]time.Time{}}
 	s.rules = rules{srv: s, spoke: map[string][]time.Time{}, still: map[uint32]*idle{}}
 	s.history = history{srv: s, here: map[uint32]*visit{}}
+	s.powers.srv = s
 	s.game = newGame(cfg, hub)
 	return s
 }
@@ -193,7 +194,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	defer quit()
 	s := newServer(cfg, db)
 	s.quit = quit
-	if err := errors.Join(s.messages.load(), s.rules.load(), s.loadRoles(), s.loadBadges(), s.loadMeta()); err != nil {
+	if err := errors.Join(s.messages.load(), s.rules.load(), s.loadKinds(), s.loadRoles(), s.loadBadges(), s.powers.load(), s.loadMeta()); err != nil {
 		return err
 	}
 	s.game.onChat = s.recordChat
@@ -212,6 +213,7 @@ func serve(ctx context.Context, cfg *Config, db *store) error {
 	go s.messages.watch(ctx)
 	go s.rules.watch(ctx)
 	go s.history.watch(ctx)
+	go s.powers.watch(ctx)
 	go s.factory.watch(ctx)
 
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -241,6 +243,7 @@ func (s *server) arrived(ctx context.Context, c Client) {
 	s.history.identify(c)
 	go s.comeBack(ctx, c)
 	go s.rules.arrived(ctx, c)
+	s.powers.hurry()
 }
 
 func (s *server) background(ctx context.Context) {

@@ -28,6 +28,9 @@ type editPlayer struct {
 	Z      float64 `json:"z"`
 	Health float64 `json:"health"`
 	Most   float64 `json:"most"` // 0: not on foot
+	Dead   bool    `json:"dead"`
+
+	Powers map[string]bool `json:"powers,omitempty"` // since 0.3.0
 }
 
 // editReady tells the pages whether the running game can be changed.

@@ -217,6 +217,31 @@ $arguments = @("-ScriptsForProject=$Uproject", 'PackagePlugin', "-project=$Uproj
 if (Invoke-Program "$engine\Engine\Build\BatchFiles\RunUAT.bat" $arguments $modLog) { Stop-Build "The mod was not built. Send $modLog" }
 if (-not (Test-Path $zip)) { Stop-Build "The build ended without the file $zip. Send $modLog" }
 
+# ---- pictures of items and buildings ----
+# They come out of the modding project on this computer. They only have to be made again for another version of the project.
+# The mod works without them, so a failure here does not stop anything.
+$icons = "$Folder\icons"
+$iconsFor = "$icons\$SmlTag.done"
+$iconLog = "$Result\3-icons.log"
+if (-not (Test-Path $iconsFor)) {
+    Say 'Taking the pictures of items and buildings out of the project, it takes some minutes'
+    if (Test-Path $icons) { Remove-Item -Recurse -Force $icons }
+    New-Item -ItemType Directory -Force $icons, "$Project\Content\Python" | Out-Null
+    # The engine looks for the script here by its name, so that a space in the path does not matter.
+    Copy-Item -Force "$Source\mod\icons.py" "$Project\Content\Python\FactoryAdminIcons.py"
+    $env:FACTORYADMIN_ICONS = $icons
+    try {
+        Invoke-Program "$engine\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" @($Uproject, '-run=pythonscript', '-script=FactoryAdminIcons.py', '-EnablePlugins=PythonScriptPlugin', '-unattended', '-nop4', '-nosplash', '-nullrhi', '-stdout') $iconLog | Out-Null
+    } catch { Write-Host "$_" -ForegroundColor Yellow }
+    finally {
+        $env:FACTORYADMIN_ICONS = ''
+        Remove-Item -Force "$Project\Content\Python\FactoryAdminIcons.py" -ErrorAction SilentlyContinue
+    }
+    if (Test-Path "$icons\icons.json") { Set-Content -Encoding ASCII $iconsFor $SmlTag }
+}
+$pictures = @()
+if (Test-Path "$icons\icons.json") { $pictures = @(Get-ChildItem "$icons\*" -Include '*.png', 'icons.json') }
+
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -237,8 +262,11 @@ $archive = [IO.Compression.ZipFile]::Open("$Result\$Mod.zip", [IO.Compression.Zi
 try {
     $writer = New-Object IO.StreamWriter ($archive.CreateEntry('build.json').Open())
     try { $writer.Write($note) } finally { $writer.Dispose() }
+    foreach ($picture in $pictures) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $picture.FullName, "icons/$($picture.Name)") | Out-Null }
 } finally { $archive.Dispose() }
 Write-Host ''
 Write-Host "Done: $Result\$Mod.zip" -ForegroundColor Green
 Write-Host "FactoryAdmin Live $built" -ForegroundColor Green
+if ($pictures.Count) { Write-Host "Pictures of items and buildings: $($pictures.Count - 1)" -ForegroundColor Green }
+else { Write-Host "The pictures of items and buildings are missing, the mod works without them. Send $iconLog" -ForegroundColor Yellow }
 Write-Host "Built for Satisfactory Mod Loader $($loader.SemVersion). Upload it in FactoryAdmin on the page Updates, section FactoryAdmin Live."

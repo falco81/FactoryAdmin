@@ -1,31 +1,46 @@
 #include "LiveActions.h"
 
 #include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableFactory.h"
+#include "Buildables/FGBuildableManufacturer.h"
 #include "Buildables/FGBuildableStorage.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Creature/FGCreature.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FGCharacterPlayer.h"
+#include "FGCreatureSubsystem.h"
 #include "FGDismantleInterface.h"
+#include "FGGamePhaseManager.h"
+#include "FGGameRulesSubsystem.h"
+#include "FGGameState.h"
 #include "FGHealthComponent.h"
 #include "FGInventoryComponent.h"
 #include "FGPlayerState.h"
+#include "FGRecipe.h"
 #include "FGResourceSinkSubsystem.h"
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
 #include "FGTimeSubsystem.h"
+#include "FGUnlockSubsystem.h"
 #include "FGWaterVolume.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/WorldSettings.h"
 #include "Misc/Base64.h"
 #include "Misc/Crc.h"
 #include "Registry/ModContentRegistry.h"
 #include "Resources/FGItemDescriptor.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #if __has_include("WorldPartition/WorldPartitionStreamingSource.h")
 #include "WorldPartition/WorldPartitionStreamingSource.h"
@@ -153,6 +168,18 @@ namespace
 		Out.SetArrayField(TEXT("slots"), Slots);
 	}
 
+	/** The rules of one player are private in the game, but its own saves and network find them by their names, and so does this. */
+	FBoolProperty* RuleOf(APlayerState* State, const TCHAR* Name, void*& Rules)
+	{
+		const FStructProperty* Struct = State ? FindFProperty<FStructProperty>(State->GetClass(), TEXT("mPlayerRules")) : nullptr;
+		if (!Struct)
+		{
+			return nullptr;
+		}
+		Rules = Struct->ContainerPtrToValuePtr<void>(State);
+		return FindFProperty<FBoolProperty>(Struct->Struct, Name);
+	}
+
 	using FAction = FString (*)(UWorld*, const FJsonObject&, FJsonObject&);
 
 	FString State(UWorld* World, const FJsonObject&, FJsonObject& Out)
@@ -176,9 +203,25 @@ namespace
 				One->SetNumberField(TEXT("z"), At.Z);
 				if (const UFGHealthComponent* Health = Player->GetHealthComponent())
 				{
+					One->SetBoolField(TEXT("dead"), Health->IsDead());
 					One->SetNumberField(TEXT("health"), Health->GetCurrentHealth());
 					One->SetNumberField(TEXT("most"), Health->GetMaxHealth());
 				}
+			}
+			if (AFGPlayerState* Mine = Cast<AFGPlayerState>(Controller->PlayerState))
+			{
+				const TSharedRef<FJsonObject> Powers = MakeShared<FJsonObject>();
+				const TPair<const TCHAR*, const TCHAR*> Known[] = {{TEXT("god"), TEXT("GodMode")}, {TEXT("free"), TEXT("NoBuildCost")}, {TEXT("fly"), TEXT("FlightMode")}};
+				for (const TPair<const TCHAR*, const TCHAR*>& Each : Known)
+				{
+					void* Rules = nullptr;
+					if (const FBoolProperty* Property = RuleOf(Mine, Each.Value, Rules))
+					{
+						Powers->SetBoolField(Each.Key, Property->GetPropertyValue_InContainer(Rules));
+					}
+				}
+				Powers->SetBoolField(TEXT("calm"), Mine->GetCreatureHostility() == EPlayerHostilityMode::PHM_Passive);
+				One->SetObjectField(TEXT("powers"), Powers);
 			}
 			Players.Add(MakeShared<FJsonValueObject>(One));
 		}
@@ -425,6 +468,531 @@ namespace
 		return FString();
 	}
 
+	/* ---- everything else that the game can change while it runs ---- */
+
+	bool Flag(const FJsonObject& In, const TCHAR* Field)
+	{
+		bool bValue = false;
+		In.TryGetBoolField(Field, bValue);
+		return bValue;
+	}
+
+	double Real(const FJsonObject& In, const TCHAR* Field, double Otherwise)
+	{
+		double Value = Otherwise;
+		return In.TryGetNumberField(Field, Value) && FMath::IsFinite(Value) ? Value : Otherwise;
+	}
+
+	APlayerController* ControllerOf(UWorld* World, const FString& Id)
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			APlayerController* Controller = It->Get();
+			if (Controller && Controller->PlayerState && (Id.IsEmpty() || IdOf(Controller->PlayerState) == Id))
+			{
+				return Controller;
+			}
+		}
+		return nullptr;
+	}
+
+	/** A class by its path in the game, which is loaded when it is not yet, or an item by its name. */
+	UClass* ClassOf(UWorld* World, const FString& Name)
+	{
+		if (Name.StartsWith(TEXT("/Game/")) || Name.StartsWith(TEXT("/Script/")))
+		{
+			return LoadObject<UClass>(nullptr, *Name, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+		if (UClass* Item = ItemOf(World, Name))
+		{
+			return Item;
+		}
+		return nullptr;
+	}
+
+	/** Puts a value of the request into a parameter of a function. */
+	bool Fill(UWorld* World, const FProperty* Property, void* Values, const TSharedPtr<FJsonValue>& Value)
+	{
+		if (!Value.IsValid())
+		{
+			return false;
+		}
+		double Number = 0;
+		FString String;
+		if (const FBoolProperty* Bool = CastField<FBoolProperty>(Property))
+		{
+			bool bValue = false;
+			if (!Value->TryGetBool(bValue))
+			{
+				return false;
+			}
+			Bool->SetPropertyValue_InContainer(Values, bValue);
+			return true;
+		}
+		if (const FEnumProperty* Enum = CastField<FEnumProperty>(Property))
+		{
+			if (!Value->TryGetNumber(Number))
+			{
+				return false;
+			}
+			Enum->GetUnderlyingProperty()->SetIntPropertyValue(Enum->ContainerPtrToValuePtr<void>(Values), static_cast<int64>(Number));
+			return true;
+		}
+		if (const FNumericProperty* Numeric = CastField<FNumericProperty>(Property))
+		{
+			if (!Value->TryGetNumber(Number))
+			{
+				return false;
+			}
+			void* At = Numeric->ContainerPtrToValuePtr<void>(Values);
+			if (Numeric->IsFloatingPoint())
+			{
+				Numeric->SetFloatingPointPropertyValue(At, Number);
+			}
+			else
+			{
+				Numeric->SetIntPropertyValue(At, static_cast<int64>(Number));
+			}
+			return true;
+		}
+		if (!Value->TryGetString(String))
+		{
+			return false;
+		}
+		if (const FStrProperty* Str = CastField<FStrProperty>(Property))
+		{
+			Str->SetPropertyValue_InContainer(Values, String);
+			return true;
+		}
+		if (const FNameProperty* Name = CastField<FNameProperty>(Property))
+		{
+			Name->SetPropertyValue_InContainer(Values, FName(*String));
+			return true;
+		}
+		if (const FClassProperty* Class = CastField<FClassProperty>(Property))
+		{
+			UClass* Found = ClassOf(World, String);
+			if (!Found || !Class->MetaClass || !Found->IsChildOf(Class->MetaClass))
+			{
+				return false;
+			}
+			Class->SetObjectPropertyValue_InContainer(Values, Found);
+			return true;
+		}
+		if (const FObjectProperty* Object = CastField<FObjectProperty>(Property))
+		{
+			UObject* Found = nullptr;
+			if (Object->PropertyClass->IsChildOf(AFGCharacterPlayer::StaticClass()))
+			{
+				Found = PlayerOf(World, String);
+			}
+			else if (String.StartsWith(TEXT("/Game/")))
+			{
+				Found = LoadObject<UObject>(nullptr, *String, nullptr, LOAD_NoWarn | LOAD_Quiet);
+			}
+			if (!Found || !Found->IsA(Object->PropertyClass))
+			{
+				return false;
+			}
+			Object->SetObjectPropertyValue_InContainer(Values, Found);
+			return true;
+		}
+		return false;
+	}
+
+	/** The game may spell its names with other small and capital letters than the source does. */
+	TSharedPtr<FJsonValue> Named(const TSharedPtr<FJsonObject>& Values, const FString& Name)
+	{
+		if (Values.IsValid())
+		{
+			for (const auto& Each : Values->Values)
+			{
+				if (FString(*Each.Key).Equals(Name, ESearchCase::IgnoreCase))
+				{
+					return Each.Value;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	/** Calls a function of the game by its name. Functions that are not there or want something else are refused, not guessed. */
+	FString Invoke(UWorld* World, UObject* Target, const FString& Name, const TSharedPtr<FJsonObject>& Values, FJsonObject* Out)
+	{
+		UFunction* Function = Target ? Target->FindFunction(FName(*Name)) : nullptr;
+		if (!Function)
+		{
+			return TEXT("no_function");
+		}
+		FStructOnScope Params(Function);
+		for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+		{
+			if (!It->HasAnyPropertyFlags(CPF_ReturnParm) && !Fill(World, *It, Params.GetStructMemory(), Named(Values, It->GetName())))
+			{
+				return TEXT("bad_value");
+			}
+		}
+		Target->ProcessEvent(Function, Params.GetStructMemory());
+		if (const FProperty* Result = Out ? Function->GetReturnProperty() : nullptr)
+		{
+			if (const FBoolProperty* Bool = CastField<FBoolProperty>(Result))
+			{
+				Out->SetBoolField(TEXT("result"), Bool->GetPropertyValue_InContainer(Params.GetStructMemory()));
+			}
+			else if (const FNumericProperty* Numeric = CastField<FNumericProperty>(Result))
+			{
+				const void* At = Numeric->ContainerPtrToValuePtr<void>(Params.GetStructMemory());
+				Out->SetNumberField(TEXT("result"), Numeric->IsFloatingPoint() ? Numeric->GetFloatingPointPropertyValue(At) : static_cast<double>(Numeric->GetSignedIntPropertyValue(At)));
+			}
+		}
+		return FString();
+	}
+
+	const TCHAR* const CheatClass = TEXT("/Script/FactoryGame.FGCheatManager");
+
+	/** Which of the cheats built into the game this version of it has. */
+	FString Cheats(UWorld*, const FJsonObject&, FJsonObject& Out)
+	{
+		TArray<TSharedPtr<FJsonValue>> List;
+		const UClass* Class = FindObject<UClass>(nullptr, CheatClass);
+		if (!Class)
+		{
+			return TEXT("no_function");
+		}
+		for (TFieldIterator<UFunction> It(Class, EFieldIterationFlags::None); It; ++It)
+		{
+			List.Add(MakeShared<FJsonValueString>(It->GetName()));
+		}
+		Out.SetArrayField(TEXT("cheats"), List);
+		return FString();
+	}
+
+	/** One of the cheats built into the game. They belong to a player, so somebody has to be connected. */
+	FString Cheat(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		APlayerController* Controller = ControllerOf(World, Text(In, TEXT("player")));
+		UClass* Class = FindObject<UClass>(nullptr, CheatClass);
+		if (!Controller)
+		{
+			return TEXT("nobody");
+		}
+		if (!Class)
+		{
+			return TEXT("no_function");
+		}
+		const TSharedPtr<FJsonObject>* Values = nullptr;
+		In.TryGetObjectField(TEXT("values"), Values);
+		const TStrongObjectPtr<UObject> Manager(NewObject<UObject>(Controller, Class));
+		return Invoke(World, Manager.Get(), Text(In, TEXT("function")), Values ? *Values : nullptr, &Out);
+	}
+
+	/** What is switched on for everybody. */
+	FString Rules(UWorld* World, const FJsonObject&, FJsonObject& Out)
+	{
+		const AFGGameState* Game = World->GetGameState<AFGGameState>();
+		const AFGGameRulesSubsystem* Subsystem = AFGGameRulesSubsystem::Get(World);
+		if (!Game || !Subsystem)
+		{
+			return TEXT("not_ready");
+		}
+		const TSharedRef<FJsonObject> On = MakeShared<FJsonObject>();
+		On->SetBoolField(TEXT("nopower"), Game->GetCheatNoPower());
+		On->SetBoolField(TEXT("nocost"), Game->GetCheatNoCost());
+		On->SetBoolField(TEXT("nofuel"), Game->GetCheatNoFuel());
+		On->SetBoolField(TEXT("fastcraft"), Game->GetCheatTurboProductionMode());
+		On->SetBoolField(TEXT("fastbuild"), Game->GetCheatTurboBuildMode());
+		On->SetBoolField(TEXT("nounlock"), Subsystem->GetNoUnlockCost());
+		if (const AFGCreatureSubsystem* Creatures = AFGCreatureSubsystem::Get(World))
+		{
+			On->SetBoolField(TEXT("nospiders"), Creatures->GetArachnidCreaturesDisabled());
+			On->SetBoolField(TEXT("fight"), Creatures->CanCreaturesAttackEachother());
+		}
+		if (const AFGUnlockSubsystem* Unlocks = AFGUnlockSubsystem::Get(World))
+		{
+			On->SetBoolField(TEXT("map"), Unlocks->GetIsMapUnlocked());
+			On->SetBoolField(TEXT("blueprints"), Unlocks->GetIsBlueprintsUnlocked());
+			On->SetBoolField(TEXT("customizer"), Unlocks->GetIsCustomizerUnlocked());
+			On->SetBoolField(TEXT("efficiency"), Unlocks->GetIsBuildingEfficiencyUnlocked());
+			On->SetBoolField(TEXT("overclock"), Unlocks->GetIsBuildingOverclockUnlocked());
+			On->SetBoolField(TEXT("boost"), Unlocks->GetIsBuildingProductionBoostUnlocked());
+			On->SetBoolField(TEXT("daisy"), Unlocks->IsCircuitDaisyChainingUnlocked());
+			Out.SetNumberField(TEXT("slots"), Unlocks->GetNumTotalInventorySlots());
+			Out.SetNumberField(TEXT("armslots"), Unlocks->GetNumTotalArmEquipmentSlots());
+		}
+		if (const AFGGamePhaseManager* Phases = AFGGamePhaseManager::Get(World))
+		{
+			Out.SetNumberField(TEXT("phase"), Phases->GetGamePhaseIndexFromGamePhase(Phases->GetCurrentGamePhase()));
+		}
+		if (const AWorldSettings* Settings = World->GetWorldSettings())
+		{
+			Out.SetNumberField(TEXT("speed"), Settings->TimeDilation);
+		}
+		if (const AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(World))
+		{
+			Out.SetNumberField(TEXT("coupons"), Sink->GetNumCoupons());
+		}
+		Out.SetObjectField(TEXT("on"), On);
+		return FString();
+	}
+
+	FString Rule(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		AFGGameState* Game = World->GetGameState<AFGGameState>();
+		AFGGameRulesSubsystem* Subsystem = AFGGameRulesSubsystem::Get(World);
+		AFGCreatureSubsystem* Creatures = AFGCreatureSubsystem::Get(World);
+		AFGUnlockSubsystem* Unlocks = AFGUnlockSubsystem::Get(World);
+		AFGGamePhaseManager* Phases = AFGGamePhaseManager::Get(World);
+		AFGTimeOfDaySubsystem* Clock = AFGTimeOfDaySubsystem::Get(World);
+		if (!Game || !Subsystem || !Creatures || !Unlocks || !Phases || !Clock)
+		{
+			return TEXT("not_ready");
+		}
+		const FString Name = Text(In, TEXT("rule"));
+		const bool bOn = Flag(In, TEXT("on"));
+		const double Value = Real(In, TEXT("value"), 0);
+		if (Name == TEXT("nopower")) { Game->SetCheatNoPower(bOn); }
+		else if (Name == TEXT("nocost")) { Game->SetCheatNoCost(bOn); }
+		else if (Name == TEXT("nofuel")) { Game->SetCheatNoFuel(bOn); }
+		else if (Name == TEXT("fastcraft")) { Game->SetCheatTurboProductionMode(bOn); }
+		else if (Name == TEXT("fastbuild")) { Game->SetCheatTurboBuildMode(bOn); }
+		else if (Name == TEXT("nounlock")) { Subsystem->SetNoUnlockCost(bOn); }
+		else if (Name == TEXT("nospiders")) { Subsystem->SetArachnidCreaturesDisabled(bOn); }
+		else if (Name == TEXT("fight")) { Creatures->SetCreaturesCanAttackEachother(bOn); }
+		else if (Name == TEXT("map")) { Unlocks->UnlockMap(); }
+		else if (Name == TEXT("blueprints")) { Unlocks->UnlockBlueprints(); }
+		else if (Name == TEXT("customizer")) { Unlocks->UnlockCustomizer(); }
+		else if (Name == TEXT("efficiency")) { Unlocks->UnlockBuildEfficiency(); }
+		else if (Name == TEXT("overclock")) { Unlocks->UnlockBuildOverclock(); }
+		else if (Name == TEXT("boost")) { Unlocks->UnlockBuildProductionBoost(); }
+		else if (Name == TEXT("daisy")) { Unlocks->UnlockCircuitDaisyChaining(); }
+		else if (Name == TEXT("milestones")) { Subsystem->UnlockAllMileStoneSchematics(); }
+		else if (Name == TEXT("shop")) { Subsystem->UnlockAllResourceSinkSchematics(); }
+		else if (Name == TEXT("research")) { Subsystem->UnlockAllResearchSchematics(); }
+		else if (Name == TEXT("slots") && Value >= 1 && Value <= 200) { Unlocks->UnlockInventorySlots(static_cast<int32>(Value)); }
+		else if (Name == TEXT("armslots") && Value >= 1 && Value <= 10) { Unlocks->UnlockArmEquipmentSlots(static_cast<int32>(Value)); }
+		else if (Name == TEXT("depotlimit") && Value >= 1 && Value <= 100) { Unlocks->UnlockCentralStorageItemStackLimit(static_cast<int32>(Value)); }
+		else if (Name == TEXT("depotslots") && Value >= 1 && Value <= 100) { Unlocks->UnlockCentralStorageUploadSlots(static_cast<int32>(Value)); }
+		else if (Name == TEXT("speed") && Value >= 0.1 && Value <= 10) { World->GetWorldSettings()->SetTimeDilation(static_cast<float>(Value)); }
+		else if (Name == TEXT("dayspeed") && Value >= 0 && Value <= 1000) { Clock->SetTimeSpeedMultiplier(static_cast<float>(Value)); }
+		else if (Name == TEXT("phase") && Value >= 0 && Value <= 20) { return Phases->SetGamePhaseFromGamePhaseIndex(static_cast<int32>(Value)) ? FString() : FString(TEXT("bad_value")); }
+		else { return TEXT("bad_value"); }
+		return FString();
+	}
+
+	/** Switches something on or off for one player: god, free, fly or calm. */
+	FString Power(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		APlayerController* Controller = ControllerOf(World, Text(In, TEXT("player")));
+		AFGPlayerState* State = Controller ? Cast<AFGPlayerState>(Controller->PlayerState) : nullptr;
+		if (!State || Text(In, TEXT("player")).IsEmpty())
+		{
+			return TEXT("no_player");
+		}
+		const FString Name = Text(In, TEXT("power"));
+		const bool bOn = Flag(In, TEXT("on"));
+		if (Name == TEXT("calm"))
+		{
+			State->SetCreatureHostility(bOn ? EPlayerHostilityMode::PHM_Passive : EPlayerHostilityMode::PHM_Default);
+			return FString();
+		}
+		const TCHAR* Field = Name == TEXT("god") ? TEXT("GodMode") : Name == TEXT("free") ? TEXT("NoBuildCost") : Name == TEXT("fly") ? TEXT("FlightMode") : nullptr;
+		if (!Field)
+		{
+			return TEXT("bad_value");
+		}
+		void* Rules = nullptr;
+		const FBoolProperty* Property = RuleOf(State, Field, Rules);
+		UFunction* Function = State->FindFunction(FName(*(FString(TEXT("Server_Set")) + Field)));
+		if (!Property || !Function)
+		{
+			return TEXT("no_function");
+		}
+		const FBoolProperty* Value = CastField<FBoolProperty>(Function->PropertyLink);
+		if (!Value)
+		{
+			return TEXT("no_function");
+		}
+		FStructOnScope Params(Function);
+		Value->SetPropertyValue_InContainer(Params.GetStructMemory(), bOn);
+		State->ProcessEvent(Function, Params.GetStructMemory());
+		if (Property->GetPropertyValue_InContainer(Rules) != bOn)
+		{
+			Property->SetPropertyValue_InContainer(Rules, bOn);
+		}
+		State->ForceNetUpdate();
+		return FString();
+	}
+
+	FString Life(UWorld* World, const FJsonObject& In, FJsonObject&)
+	{
+		AFGCharacterPlayer* Player = PlayerOf(World, Text(In, TEXT("player")));
+		UFGHealthComponent* Health = Player ? Player->GetHealthComponent() : nullptr;
+		if (!Health)
+		{
+			return TEXT("no_player");
+		}
+		const FString What = Text(In, TEXT("what"));
+		if (What == TEXT("revive"))
+		{
+			if (Health->IsDead())
+			{
+				Player->RevivePlayerWithFullHealth();
+			}
+			return FString();
+		}
+		if (Health->IsDead())
+		{
+			return TEXT("no_player");
+		}
+		if (What == TEXT("kill"))
+		{
+			Health->Kill();
+		}
+		else if (What == TEXT("trip"))
+		{
+			Player->RagdollCharacter(true);
+		}
+		else if (What == TEXT("empty") && Player->GetInventory())
+		{
+			Player->GetInventory()->Empty();
+		}
+		else if (What == TEXT("most"))
+		{
+			const double Value = Real(In, TEXT("value"), 0);
+			if (!(Value >= 1 && Value <= 100000))
+			{
+				return TEXT("bad_value");
+			}
+			Health->SetMaxHealth(static_cast<float>(Value));
+			Health->Heal(static_cast<float>(Value));
+		}
+		else
+		{
+			return TEXT("bad_value");
+		}
+		return FString();
+	}
+
+	/** Puts creatures or vehicles around a player. */
+	FString Spawn(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		const AFGCharacterPlayer* Player = PlayerOf(World, Text(In, TEXT("player")));
+		if (!Player)
+		{
+			return TEXT("no_player");
+		}
+		UClass* Class = ClassOf(World, Text(In, TEXT("class")));
+		const UClass* Vehicle = FindObject<UClass>(nullptr, TEXT("/Script/FactoryGame.FGVehicle"));
+		if (!Class || !(Class->IsChildOf(AFGCreature::StaticClass()) || (Vehicle && Class->IsChildOf(Vehicle))) || Class->HasAnyClassFlags(CLASS_Abstract))
+		{
+			return TEXT("bad_value");
+		}
+		const int32 Count = FMath::Clamp(Whole(In, TEXT("count"), 1), 1, 50);
+		FActorSpawnParameters How;
+		How.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+		int32 Done = 0;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const double Angle = 2 * UE_PI * Index / Count, Away = 1000 + 100 * Count;
+			const FVector At = Player->GetActorLocation() + FVector(FMath::Cos(Angle) * Away, FMath::Sin(Angle) * Away, 400);
+			if (APawn* Pawn = World->SpawnActor<APawn>(Class, At, FRotator(0, FMath::RadiansToDegrees(Angle), 0), How))
+			{
+				if (!Vehicle || !Class->IsChildOf(Vehicle))
+				{
+					Pawn->SpawnDefaultController();
+				}
+				++Done;
+			}
+		}
+		Out.SetNumberField(TEXT("added"), Done);
+		return Done ? FString() : FString(TEXT("no_room"));
+	}
+
+	/** Kills creatures around a player, or all that are loaded. */
+	FString Hunt(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		const AFGCharacterPlayer* Player = PlayerOf(World, Text(In, TEXT("player")));
+		const double Radius = Real(In, TEXT("value"), 0) * 100;
+		if (Radius > 0 && !Player)
+		{
+			return TEXT("no_player");
+		}
+		TArray<UFGHealthComponent*> Found;
+		for (TActorIterator<AFGCreature> It(World); It; ++It)
+		{
+			UFGHealthComponent* Health = It->FindComponentByClass<UFGHealthComponent>();
+			if (Health && !Health->IsDead() && (Radius <= 0 || FVector::Dist(It->GetActorLocation(), Player->GetActorLocation()) <= Radius))
+			{
+				Found.Add(Health);
+			}
+		}
+		for (UFGHealthComponent* Health : Found)
+		{
+			Health->Kill();
+		}
+		Out.SetNumberField(TEXT("taken"), Found.Num());
+		return FString();
+	}
+
+	/** What a machine makes and how fast, with "set" also a change of it. */
+	FString Machine(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(BuildingOf(World, Text(In, TEXT("building"))));
+		if (!Factory)
+		{
+			return TEXT("no_building");
+		}
+		AFGBuildableManufacturer* Maker = Cast<AFGBuildableManufacturer>(Factory);
+		TArray<TSubclassOf<UFGRecipe>> Recipes;
+		if (Maker)
+		{
+			Maker->GetAvailableRecipes(Recipes);
+		}
+		if (Flag(In, TEXT("set")))
+		{
+			const FString Name = Text(In, TEXT("recipe"));
+			if (!Name.IsEmpty())
+			{
+				const TSubclassOf<UFGRecipe>* Recipe = Recipes.FindByPredicate([&Name](const TSubclassOf<UFGRecipe>& Each) { return Each && Each->GetName() == Name; });
+				if (!Recipe)
+				{
+					return TEXT("bad_value");
+				}
+				if (Maker->GetCurrentRecipe() != *Recipe)
+				{
+					Maker->SetRecipe(*Recipe);
+				}
+			}
+			const double Speed = Real(In, TEXT("speed"), -1);
+			if (Speed >= 0.01 && Speed <= 10)
+			{
+				Factory->SetPendingPotential(static_cast<float>(Speed));
+			}
+			bool bPaused = false;
+			if (In.TryGetBoolField(TEXT("paused"), bPaused))
+			{
+				Factory->SetIsProductionPaused(bPaused);
+			}
+		}
+		TArray<TSharedPtr<FJsonValue>> List;
+		for (const TSubclassOf<UFGRecipe>& Each : Recipes)
+		{
+			if (Each)
+			{
+				const TSharedRef<FJsonObject> One = MakeShared<FJsonObject>();
+				One->SetStringField(TEXT("recipe"), Each->GetName());
+				One->SetStringField(TEXT("name"), UFGRecipe::GetRecipeName(Each).ToString());
+				List.Add(MakeShared<FJsonValueObject>(One));
+			}
+		}
+		Out.SetArrayField(TEXT("recipes"), List);
+		Out.SetStringField(TEXT("recipe"), Maker && Maker->GetCurrentRecipe() ? Maker->GetCurrentRecipe()->GetName() : FString());
+		Out.SetNumberField(TEXT("speed"), Factory->GetPendingPotential());
+		Out.SetNumberField(TEXT("most"), Factory->GetCurrentMaxPotential());
+		Out.SetBoolField(TEXT("paused"), Factory->IsProductionPaused());
+		return FString();
+	}
+
 	/** Loads the land around one place, as a player there would. The class is found by its name, the game may not have it. */
 	TWeakObjectPtr<AActor> Scout;
 	uint64 ScoutMoved = 0;
@@ -546,6 +1114,127 @@ namespace
 		return FBase64::Encode(reinterpret_cast<const uint8*>(Values.GetData()), Values.Num() * sizeof(int16));
 	}
 
+	/** Water that is only a picture: a flat mesh without a volume, as on the edges of the world. */
+	struct FSheet
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Component;
+		FBox Box; // of the mesh itself
+		FBox Around; // in the world
+	};
+	TArray<FSheet> Sheets;
+	uint64 SheetsFrom = 0;
+	TWeakObjectPtr<UWorld> SheetsOf;
+
+	bool IsWaterName(const FString& Name)
+	{
+		const bool bWater = Name.Contains(TEXT("Water")) || Name.Contains(TEXT("Ocean")) || Name.Contains(TEXT("River")) || Name.Contains(TEXT("Lake"));
+		return bWater && !Name.Contains(TEXT("fall")) && !Name.Contains(TEXT("Pump")) && !Name.Contains(TEXT("Build"));
+	}
+
+	/** Going through everything that is loaded takes a while, so the list is kept until other land is loaded. */
+	void FindSheets(UWorld* World)
+	{
+		if (SheetsOf == World && SheetsFrom >= ScoutMoved && GFrameCounter < SheetsFrom + 300)
+		{
+			return;
+		}
+		SheetsOf = World;
+		SheetsFrom = GFrameCounter;
+		Sheets.Reset();
+		for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+		{
+			const UStaticMesh* Mesh = nullptr;
+			if (It->GetWorld() == World && It->IsRegistered())
+			{
+				Mesh = It->GetStaticMesh();
+			}
+			if (!Mesh || !It->GetOwner() || It->GetOwner()->IsA<AFGBuildable>() || !(IsWaterName(Mesh->GetName()) || IsWaterName(It->GetOwner()->GetClass()->GetName())))
+			{
+				continue;
+			}
+			const FBox Around = It->Bounds.GetBox();
+			const FVector Size = Around.GetSize();
+			if (Size.Z < 500 && Size.X > 400 && Size.Y > 400)
+			{
+				Sheets.Add({*It, Mesh->GetBoundingBox(), Around});
+			}
+		}
+	}
+
+	/** The surface of a volume at a place. Its box can reach higher than the water, so the first wet depth is looked for. */
+	double SurfaceOf(AFGWaterVolume* Water, const FBox& Box, const FVector2D& At)
+	{
+		const auto Wet = [Water, &At](double Z) { return Water->EncompassesPoint(FVector(At, Z)); };
+		if (Wet(Box.Max.Z - 10))
+		{
+			return Box.Max.Z;
+		}
+		double Dry = Box.Max.Z - 10;
+		for (double Depth = 50; Depth < Box.GetSize().Z; Depth *= 2)
+		{
+			double Z = Box.Max.Z - Depth;
+			if (Wet(Z))
+			{
+				while (Dry - Z > 10)
+				{
+					const double Middle = (Dry + Z) / 2;
+					(Wet(Middle) ? Z : Dry) = Middle;
+				}
+				return Z;
+			}
+			Dry = Z;
+		}
+		return -1e6;
+	}
+
+	/** Everything that the game has at one place, to find out why the map shows something else. */
+	FString Place(UWorld* World, const FJsonObject& In, FJsonObject& Out)
+	{
+		const FVector2D At(Real(In, TEXT("x"), 0), Real(In, TEXT("y"), 0));
+		TArray<TSharedPtr<FJsonValue>> Lines;
+		const auto Say = [&Lines](const FString& Line) { if (Lines.Num() < 80) { Lines.Add(MakeShared<FJsonValueString>(Line)); } };
+		FCollisionQueryParams Params(FName(TEXT("FactoryAdminPlace")), false);
+		for (int32 Try = 0; Try < 12; ++Try)
+		{
+			FHitResult Hit;
+			if (!World->LineTraceSingleByObjectType(Hit, FVector(At, 250000), FVector(At, -250000), FCollisionObjectQueryParams(ECC_WorldStatic), Params) || !Hit.GetComponent())
+			{
+				break;
+			}
+			Say(FString::Printf(TEXT("hit %.0f %s %s %s"), Hit.ImpactPoint.Z, *GetNameSafe(Hit.GetActor()), *Hit.GetComponent()->GetName(), IsLand(Hit) ? TEXT("land") : TEXT("no land")));
+			Params.AddIgnoredComponent(Hit.GetComponent());
+		}
+		for (TActorIterator<AFGWaterVolume> It(World); It; ++It)
+		{
+			const FBox Box = It->GetComponentsBoundingBox(true);
+			if (Box.IsValid && Box.IsInsideXY(FVector(At, 0)))
+			{
+				Say(FString::Printf(TEXT("volume %s %.0f to %.0f, surface %.0f"), *It->GetName(), Box.Min.Z, Box.Max.Z, SurfaceOf(*It, Box, At)));
+			}
+		}
+		for (TObjectIterator<UPrimitiveComponent> It; It; ++It)
+		{
+			if (It->GetWorld() != World || !It->IsRegistered() || !It->GetOwner() || !It->Bounds.GetBox().IsInsideXY(FVector(At, 0)))
+			{
+				continue;
+			}
+			const UStaticMeshComponent* Component = Cast<UStaticMeshComponent>(*It);
+			const UStaticMesh* Shape = nullptr;
+			if (Component)
+			{
+				Shape = Component->GetStaticMesh();
+			}
+			const FString Mesh = GetNameSafe(Shape), Class = It->GetOwner()->GetClass()->GetName();
+			if (IsWaterName(Mesh) || IsWaterName(Class) || IsWaterName(It->GetName()))
+			{
+				const FBox Box = It->Bounds.GetBox();
+				Say(FString::Printf(TEXT("water %s %s %s %.0f to %.0f"), *Class, *It->GetClass()->GetName(), *Mesh, Box.Min.Z, Box.Max.Z));
+			}
+		}
+		Out.SetArrayField(TEXT("lines"), Lines);
+		return FString();
+	}
+
 	/** Heights of a square of land and of the water above it, in tenths of a metre. -32768 is not known. */
 	FString Terrain(UWorld* World, const FJsonObject& In, FJsonObject& Out)
 	{
@@ -588,13 +1277,22 @@ namespace
 			}
 		}
 		const FBox Square(FVector(X, Y, -1e6), FVector(X + Size * Step, Y + Size * Step, 1e6));
-		TArray<TPair<AFGWaterVolume*, double>> Waters;
+		TArray<TPair<AFGWaterVolume*, FBox>> Waters;
 		for (TActorIterator<AFGWaterVolume> It(World); It; ++It)
 		{
 			const FBox Box = It->GetComponentsBoundingBox(true);
 			if (Box.IsValid && Box.Intersect(Square))
 			{
-				Waters.Emplace(*It, Box.Max.Z);
+				Waters.Emplace(*It, Box);
+			}
+		}
+		FindSheets(World);
+		TArray<const FSheet*> Near;
+		for (const FSheet& Sheet : Sheets)
+		{
+			if (Sheet.Component.IsValid() && Sheet.Around.Intersect(Square))
+			{
+				Near.Add(&Sheet);
 			}
 		}
 		TArray<int16> Heights, Levels;
@@ -624,11 +1322,23 @@ namespace
 				}
 				Params.AddIgnoredComponent(Hit.GetComponent());
 			}
-			for (const TPair<AFGWaterVolume*, double>& Water : Waters)
+			for (const TPair<AFGWaterVolume*, FBox>& Water : Waters)
 			{
-				if (Water.Value > Ground && Water.Key->EncompassesPoint(FVector(At, Water.Value - 10)))
+				const double Level = Water.Value.IsInsideXY(FVector(At, 0)) && Water.Value.Max.Z > Ground ? SurfaceOf(Water.Key, Water.Value, At) : -1e6;
+				if (Level > Ground)
 				{
-					Levels[Index] = FMath::Max(Levels[Index], static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Water.Value / 10), -32000, 32000)));
+					Levels[Index] = FMath::Max(Levels[Index], static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Level / 10), -32000, 32000)));
+				}
+			}
+			for (const FSheet* Sheet : Near)
+			{
+				const FTransform& Transform = Sheet->Component->GetComponentTransform();
+				const FVector Middle = Sheet->Box.GetCenter();
+				const double Level = Sheet->Around.GetCenter().Z;
+				const FVector Local = Transform.InverseTransformPosition(FVector(At, Level));
+				if (Level > Ground && Sheet->Box.IsInsideXY(FVector(Local.X, Local.Y, Middle.Z)))
+				{
+					Levels[Index] = FMath::Max(Levels[Index], static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Level / 10), -32000, 32000)));
 				}
 			}
 		}
@@ -645,6 +1355,8 @@ FString LiveActions::Run(const FJsonObject& In, FJsonObject& Out)
 		{TEXT("state"), &State}, {TEXT("items"), &Items}, {TEXT("inventory"), &Inventory}, {TEXT("give"), &Give}, {TEXT("take"), &Take},
 		{TEXT("teleport"), &Teleport}, {TEXT("heal"), &Heal}, {TEXT("dismantle"), &Dismantle}, {TEXT("schematics"), &Schematics},
 		{TEXT("unlock"), &Unlock}, {TEXT("coupons"), &Coupons}, {TEXT("time"), &Time}, {TEXT("terrain"), &Terrain},
+		{TEXT("cheats"), &Cheats}, {TEXT("cheat"), &Cheat}, {TEXT("rules"), &Rules}, {TEXT("rule"), &Rule}, {TEXT("power"), &Power}, {TEXT("life"), &Life},
+		{TEXT("spawn"), &Spawn}, {TEXT("hunt"), &Hunt}, {TEXT("machine"), &Machine}, {TEXT("place"), &Place},
 	};
 	const FAction* Action = Actions.Find(Text(In, TEXT("action")));
 	if (!Action)

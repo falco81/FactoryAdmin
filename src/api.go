@@ -42,6 +42,7 @@ type server struct {
 	rules       rules
 	history     history
 	roles       roles
+	powers      powers
 	blocks      blocks
 	mods        mods
 	catalogue   modCatalogue
@@ -100,15 +101,15 @@ func (s *server) routes() http.Handler {
 		"POST /api/action": s.postAction, "GET /api/bans": s.getBans, "POST /api/connect": s.postConnect,
 		"GET /api/settings": s.getSettings, "POST /api/settings": s.postSetting, "GET /api/secret": s.getSecret, "GET /api/terrain": s.getTerrain, "GET /api/terrain/state": s.getTerrainState, "POST /api/terrain": s.postTerrain, "POST /api/secret": s.postSecret,
 		"GET /api/saves": s.getSaves, "POST /api/saves": s.postSave, "GET /api/saves/file": s.downloadSave, "PUT /api/saves/file": s.uploadSave,
-		"GET /api/editor": s.getEditor, "POST /api/editor": s.postEditor, "GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap, "GET /api/scene": s.getScene,
+		"GET /api/editor": s.getEditor, "POST /api/editor": s.postEditor, "GET /api/cheats": s.getCheats, "POST /api/cheats": s.postCheat, "GET /api/factory": s.getFactory, "POST /api/factory": s.postFactory, "GET /api/world": s.getWorld, "GET /api/map": s.getMap, "GET /api/scene": s.getScene,
 		"GET /api/live": s.getLive, "GET /api/map/picture": s.getMapPicture, "PUT /api/map/picture": s.putMapPicture, "POST /api/map/picture": s.dropMapPicture,
 		"GET /api/blueprints": s.getBlueprints, "POST /api/blueprints": s.postBlueprint, "GET /api/blueprints/file": s.downloadBlueprint, "PUT /api/blueprints/file": s.uploadBlueprint,
 		"GET /api/mods": s.getMods, "POST /api/mods": s.postMods, "GET /api/mods/catalogue": s.getModCatalogue, "GET /api/mods/one": s.getMod, "GET /api/mods/live": s.getLiveReason, "GET /api/mods/information": s.getCatalogueState, "POST /api/mods/information": s.postCatalogueState,
-		"PUT /api/mods/file": s.uploadMod, "GET /api/mods/picture": s.getModPicture, "GET /api/mods/settings": s.getModSettings, "GET /api/mods/list": s.getModList,
+		"PUT /api/mods/file": s.uploadMod, "GET /api/mods/picture": s.getModPicture, "GET /api/icons": s.getIcons, "GET /api/icons/file": s.getIcon, "GET /api/mods/settings": s.getModSettings, "GET /api/mods/list": s.getModList,
 		"GET /api/messages": s.getMessages, "POST /api/messages": s.postMessages, "GET /api/rules": s.getRules, "POST /api/rules": s.postRules,
 		"GET /api/players": s.getHistoryPlayers, "GET /api/players/one": s.getHistoryPlayer, "GET /api/players/search": s.getHistorySearch,
 		"GET /api/players/record": s.getHistoryRecord, "GET /api/players/around": s.getHistoryAround, "GET /api/players/file": s.getHistoryFile,
-		"POST /api/players": s.postHistory, "POST /api/players/role": s.postRole, "POST /api/players/tag": s.postBadges,
+		"POST /api/players": s.postHistory, "POST /api/players/role": s.postRole, "POST /api/players/kind": s.postRoleKind, "POST /api/players/powers": s.postPowers, "POST /api/players/tag": s.postBadges,
 		"GET /api/admins": s.getAdmins, "POST /api/admins": s.postAdmin, "POST /api/profile": s.postProfile,
 		"GET /api/update": s.getUpdate, "POST /api/update": s.postUpdate,
 		"GET /api/backups": s.getBackups, "POST /api/backups": s.postBackups, "POST /api/backups/upload": s.uploadBackup, "GET /api/backups/file": s.downloadBackup,

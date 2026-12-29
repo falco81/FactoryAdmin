@@ -16,7 +16,7 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 * **Overview**: server state, start, stop, restart, save, name and passwords of the server, development over 90 days
 * **Status**: performance of the game and of the server, with charts for up to 90 days and an export
 * **Players**: everybody who has ever been on the server, with visits, addresses, accounts, names, chat and incidents,
-  search, notes, roles with tags, warnings, kick, and bans with the broken rule, a reason and a length
+  search, notes, own roles with tags, rights and powers in the game, warnings, kick, and bans with the broken rule, a reason and a length
 * **Factory**: power with circuits and switches, production and consumption of every item, machines, trains, vehicles,
   stock, unlocks. Machines and power switches can be switched from here
 * **World**: lists of buildings, stations, vehicles, signs, crates, with a way to the map
@@ -33,7 +33,9 @@ It is the sister of [OpenTTDAdmin](https://github.com/falco81/OpenTTDAdmin) and 
 * **Console**, record of administrator actions, server log, administrator accounts
 * **Layers** on the map and in the 3D view: floors, walls, machines, landscape, water, shadows and others can be turned off
 * **Players on the map**, also in 3D, with a view that follows them
-* **Editor** of the running game: items, inventories, teleport, dismantling, unlocks, coupons, time of day
+* **Editor** of the running game: items and inventories with pictures, teleport, dismantling, unlocks, coupons, time of day, rules of
+  the whole game, recipes and speed of machines, creatures and vehicles, cheats built into the game
+* **Powers** for a role or a single player: invincible, unlimited material, flying, left alone by creatures
 * **Updates** of FactoryAdmin (signed) and of the game server from Steam, with automatic return to the previous version
 * English and Czech, switched instantly without reloading, dark and light
 
@@ -52,7 +54,8 @@ places of players or the power grid. For these FactoryAdmin uses the mod
 | factory | what is built and unlocked | live figures and control |
 | chat, messages, votes, rules of the chat, idle players | – | yes |
 
-An own mod, **FactoryAdmin Live**, changes the running game: items, inventories, places of players, buildings, unlocks. It has to be built on a Windows
+An own mod, **FactoryAdmin Live**, changes the running game: items, inventories, places and powers of players, buildings, machines, unlocks, rules. Its
+package also brings pictures of items and buildings from the game. It has to be built on a Windows
 computer once and after larger updates of the game, then its package is uploaded on the page Updates. The whole way, step by
 step, including what players have to install, is in [mod/README.md](mod/README.md).
 

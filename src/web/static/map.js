@@ -165,7 +165,7 @@ function mapItems(o, x, y) {
     [t('map_ping'), async () => { await api('factory', {action: 'ping', x: at[0], y: at[1], z: at[2]}); toast(t('map_pinged')); }, '', !g.script],
     o && o.k === 'switch' ? [t('sw_on'), () => setSwitch(o.i, true), '', !g.script] : false, o && o.k === 'switch' ? [t('sw_off'), () => setSwitch(o.i, false), 'bad', !g.script] : false,
     o && ['production', 'extractor'].includes(o.k) ? [t('machine_on'), () => setMachine(o.i, true), '', !g.script] : false, o && ['production', 'extractor'].includes(o.k) ? [t('machine_off'), () => setMachine(o.i, false), 'bad', !g.script] : false,
-    ...(o ? editThing(o) : [])];
+    ...(o ? editThing(o) : []), g.editor ? [t('here'), () => whatIsHere(at[0] / 100, at[1] / 100)] : false];
 }
 async function setSwitch(id, on) { await api('factory', {action: 'switch', id, on}); toast(t(on ? 'sw_is_on' : 'sw_is_off')); if (S.view === 'factory') await loadView(); }
 async function setMachine(id, on) { await api('factory', {action: 'machine', id, on}); toast(t(on ? 'machine_is_on' : 'machine_is_off')); if (S.view === 'factory') await loadView(); }
@@ -176,7 +176,7 @@ function mapInfo(o) {
   if (o) {
     const rows = [[t('kind'), niceName(o.c)], [t('place'), `${placeText(o)} · ${t('height')} ${num(Math.round((o.z || 0) / 100))} m`], o.e ? [t('makes'), niceName(o.e)] : null, o.on === undefined ? null : [t('state'), t(o.on ? 'on' : 'off')],
       o.live ? [t('speed'), `${fixed(Math.abs(o.speed), 0)} km/h`] : null, o.raw && o.raw.TrainStation ? [t('next_stop'), o.raw.TrainStation] : null, o.raw && o.raw.Status ? [t('state'), o.raw.Status] : null, o.client ? [t('health'), `${fixed(o.client.hp, 0)} %`] : null];
-    box.replaceChildren(h('b', {}, thingName(o)), ...rows.filter(Boolean).map(([k, v]) => h('div', {}, k + ': ' + v)));
+    box.replaceChildren(h('b', {class: 'with-pic'}, pic(o.c, 'large'), thingName(o)), ...rows.filter(Boolean).map(([k, v]) => h('div', {}, k + ': ' + v)));
   }
   repaintMap();
 }

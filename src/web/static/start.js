@@ -6,7 +6,7 @@ async function start() {
   $('app').replaceChildren(); topKey = '';
   const v = location.hash.slice(1); S.view = VIEWS.includes(v) ? v : 'overview';
   draw(); openSocket();
-  loadView().catch(report);
+  loadView().catch(report); loadIcons();
 }
 window.addEventListener('popstate', () => { const v = location.hash.slice(1); if (S.me && VIEWS.includes(v) && (S.over || v !== S.view)) { S.over = false; go(v); } });
 setInterval(() => { if (S.me && S.view === 'overview' && !document.hidden && !S.busy) api('service').then((s) => { S.service = s; refreshView(); }).catch(() => {}); }, 15000);

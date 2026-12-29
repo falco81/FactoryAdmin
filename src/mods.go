@@ -826,7 +826,7 @@ func unpackMod(pkg, ref, dir string) error {
 	total := int64(0)
 	for _, f := range z.File {
 		name := strings.ReplaceAll(f.Name, `\`, "/")
-		if strings.HasSuffix(name, "/") {
+		if strings.HasSuffix(name, "/") || ref == ownMod && strings.HasPrefix(name, iconDir+"/") {
 			continue
 		}
 		if !filepath.IsLocal(name) || !f.Mode().IsRegular() {
