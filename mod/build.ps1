@@ -224,6 +224,13 @@ try { $names = $archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/')
 if ($names -notcontains "$Mod.uplugin" -or -not ($names | Where-Object { $_ -like 'Binaries/Linux/*.so' })) { Stop-Build "The package does not contain the mod for Linux. Send $modLog" }
 Copy-Item -Force $zip "$Result\$Mod.zip"
 
+# The version is read from the package itself, so that it is what was really built.
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $reader = New-Object IO.StreamReader ($archive.GetEntry("$Mod.uplugin").Open())
+    try { $built = ($reader.ReadToEnd() | ConvertFrom-Json).SemVersion } finally { $reader.Dispose() }
+} finally { $archive.Dispose() }
+
 # FactoryAdmin shows from this when and for what the package was built.
 $note = [ordered]@{ built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); sml = $loader.SemVersion; source = "$(& git -C $Source rev-parse --short HEAD)" } | ConvertTo-Json
 $archive = [IO.Compression.ZipFile]::Open("$Result\$Mod.zip", [IO.Compression.ZipArchiveMode]::Update)
@@ -233,4 +240,5 @@ try {
 } finally { $archive.Dispose() }
 Write-Host ''
 Write-Host "Done: $Result\$Mod.zip" -ForegroundColor Green
+Write-Host "FactoryAdmin Live $built" -ForegroundColor Green
 Write-Host "Built for Satisfactory Mod Loader $($loader.SemVersion). Upload it in FactoryAdmin on the page Updates, section FactoryAdmin Live."
